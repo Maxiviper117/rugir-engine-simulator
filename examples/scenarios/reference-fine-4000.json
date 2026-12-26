@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "duration_s": 2.0,
+  "warmup_s": 1.0,
+  "sample_rate": 48000,
+  "oversample": 4,
+  "output_gain": 0.7,
+  "intake_gain": 0,
+  "mechanical_gain": 0,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0.0,
+      "rpm": 4000,
+      "throttle": 0.45,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 2.0,
+      "rpm": 4000,
+      "throttle": 0.45,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    }
+  ],
+  "rpm_mode": "prescribed",
+  "exhaust_solver": "gasdynamics",
+  "cell_size_m": 0.02
+}

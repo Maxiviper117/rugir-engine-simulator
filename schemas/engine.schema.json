@@ -1,0 +1,847 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Engine Lab engine v1",
+  "type": "object",
+  "description": "",
+  "required": [
+    "schema_version",
+    "name",
+    "bore_mm",
+    "stroke_mm",
+    "rod_mm",
+    "compression_ratio",
+    "redline_rpm",
+    "intake_valve",
+    "exhaust_valve",
+    "combustion",
+    "intake",
+    "turbo",
+    "crankshaft",
+    "mechanical",
+    "cylinders",
+    "exhaust_banks",
+    "resonators"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "bore_mm": {
+      "type": "number",
+      "minimum": 30,
+      "maximum": 150,
+      "description": "Cylinder bore"
+    },
+    "stroke_mm": {
+      "type": "number",
+      "minimum": 25,
+      "maximum": 160,
+      "description": "Stroke"
+    },
+    "rod_mm": {
+      "type": "number",
+      "minimum": 17.5,
+      "maximum": 400,
+      "description": "Rod length; runtime also requires >= 0.7 stroke"
+    },
+    "compression_ratio": {
+      "type": "number",
+      "minimum": 5,
+      "maximum": 20,
+      "description": "Geometric compression ratio"
+    },
+    "redline_rpm": {
+      "type": "number",
+      "minimum": 1000,
+      "maximum": 20000,
+      "description": "Maximum commanded RPM"
+    },
+    "intake_valve": {
+      "type": "object",
+      "description": "Smooth cam lift envelope",
+      "required": [
+        "open_deg",
+        "duration_deg",
+        "diameter_mm",
+        "max_lift_mm",
+        "count",
+        "discharge"
+      ],
+      "properties": {
+        "open_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 719.999,
+          "description": "Opening relative to cylinder firing TDC, crank degrees in a 720-degree cycle"
+        },
+        "duration_deg": {
+          "type": "number",
+          "minimum": 90,
+          "maximum": 360,
+          "description": "Opening duration, crank degrees"
+        },
+        "diameter_mm": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 70,
+          "description": "Valve head diameter, mm"
+        },
+        "max_lift_mm": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 22,
+          "description": "Peak cam lift, mm"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Parallel valves per cylinder"
+        },
+        "discharge": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1,
+          "description": "Orifice discharge coefficient"
+        }
+      },
+      "additionalProperties": false
+    },
+    "exhaust_valve": {
+      "type": "object",
+      "description": "Smooth cam lift envelope",
+      "required": [
+        "open_deg",
+        "duration_deg",
+        "diameter_mm",
+        "max_lift_mm",
+        "count",
+        "discharge"
+      ],
+      "properties": {
+        "open_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 719.999,
+          "description": "Opening relative to cylinder firing TDC, crank degrees in a 720-degree cycle"
+        },
+        "duration_deg": {
+          "type": "number",
+          "minimum": 90,
+          "maximum": 360,
+          "description": "Opening duration, crank degrees"
+        },
+        "diameter_mm": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 70,
+          "description": "Valve head diameter, mm"
+        },
+        "max_lift_mm": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 22,
+          "description": "Peak cam lift, mm"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Parallel valves per cylinder"
+        },
+        "discharge": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1,
+          "description": "Orifice discharge coefficient"
+        }
+      },
+      "additionalProperties": false
+    },
+    "combustion": {
+      "type": "object",
+      "description": "",
+      "required": [
+        "model",
+        "spark_advance_deg",
+        "burn_duration_deg",
+        "wiebe_shape",
+        "efficiency",
+        "air_fuel_ratio",
+        "fuel_lhv_j_kg",
+        "wall_temp_k",
+        "wall_h_w_m2k",
+        "cycle_variation",
+        "burn_rpm_exponent"
+      ],
+      "properties": {
+        "model": {
+          "enum": [
+            "wiebe",
+            "flame"
+          ]
+        },
+        "spark_advance_deg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Degrees before firing TDC"
+        },
+        "burn_duration_deg": {
+          "type": "number",
+          "minimum": 15,
+          "maximum": 100,
+          "description": "Wiebe burn duration in crank degrees"
+        },
+        "wiebe_shape": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 4,
+          "description": "Wiebe exponent shape"
+        },
+        "efficiency": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1,
+          "description": "Fraction of fuel LHV admitted as heat"
+        },
+        "air_fuel_ratio": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 25,
+          "description": "Fuel-air mixture by mass (air / fuel)"
+        },
+        "fuel_lhv_j_kg": {
+          "type": "number",
+          "minimum": 20000000,
+          "maximum": 50000000,
+          "description": "Fuel lower heating value J/kg"
+        },
+        "wall_temp_k": {
+          "type": "number",
+          "minimum": 300,
+          "maximum": 650,
+          "description": "Effective wall temperature K"
+        },
+        "wall_h_w_m2k": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 1000,
+          "description": "Effective wall heat-transfer coefficient"
+        },
+        "cycle_variation": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.25,
+          "description": "Seeded cycle-to-cycle combustion heat and duration variation"
+        },
+        "burn_rpm_exponent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.8,
+          "description": "Power law relating burn duration in crank degrees to RPM"
+        }
+      },
+      "additionalProperties": false
+    },
+    "intake": {
+      "type": "object",
+      "description": "",
+      "required": [
+        "plenum_l",
+        "throttle_diameter_mm",
+        "idle_area_fraction",
+        "air_temp_k",
+        "ambient_pa"
+      ],
+      "properties": {
+        "plenum_l": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 30,
+          "description": "Intake plenum volume in litres"
+        },
+        "throttle_diameter_mm": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 150,
+          "description": "Throttle bore in mm"
+        },
+        "idle_area_fraction": {
+          "type": "number",
+          "minimum": 0.001,
+          "maximum": 0.2,
+          "description": "Minimum open area fraction"
+        },
+        "air_temp_k": {
+          "type": "number",
+          "minimum": 240,
+          "maximum": 500,
+          "description": "Charge temperature K, including assumed intercooling"
+        },
+        "ambient_pa": {
+          "type": "number",
+          "minimum": 60000,
+          "maximum": 120000,
+          "description": "Ambient pressure Pa"
+        }
+      },
+      "additionalProperties": false
+    },
+    "turbo": {
+      "type": "object",
+      "description": "Mean-flow shaft-energy approximation, not a measured turbo map",
+      "required": [
+        "enabled",
+        "count",
+        "inertia_kg_m2",
+        "compressor_radius_m",
+        "compressor_efficiency",
+        "turbine_efficiency",
+        "turbine_throat_m2",
+        "wastegate_area_m2",
+        "max_shaft_rpm",
+        "max_boost_pa",
+        "drag_w_at_max",
+        "blade_count",
+        "whistle_gain"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Identical turbochargers sharing aggregate flow"
+        },
+        "inertia_kg_m2": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 0.001,
+          "description": "Shaft inertia per turbo"
+        },
+        "compressor_radius_m": {
+          "type": "number",
+          "minimum": 0.012,
+          "maximum": 0.075,
+          "description": "Compressor impeller effective radius m"
+        },
+        "compressor_efficiency": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 0.9,
+          "description": "Compressor efficiency"
+        },
+        "turbine_efficiency": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 0.9,
+          "description": "Turbine efficiency"
+        },
+        "turbine_throat_m2": {
+          "type": "number",
+          "minimum": 5e-05,
+          "maximum": 0.005,
+          "description": "Effective turbine throat area per turbo"
+        },
+        "wastegate_area_m2": {
+          "type": "number",
+          "minimum": 2e-05,
+          "maximum": 0.006,
+          "description": "Additional wastegate area per turbo"
+        },
+        "max_shaft_rpm": {
+          "type": "number",
+          "minimum": 30000,
+          "maximum": 250000,
+          "description": "Shaft speed ceiling"
+        },
+        "max_boost_pa": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200000,
+          "description": "Maximum gauge pressure above ambient"
+        },
+        "drag_w_at_max": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3000,
+          "description": "Mechanical parasitic watts at speed ceiling"
+        },
+        "blade_count": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 25,
+          "description": "Compressor blade count for blade-pass source"
+        },
+        "whistle_gain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Blade-pass acoustic coupling"
+        }
+      },
+      "additionalProperties": false
+    },
+    "crankshaft": {
+      "type": "object",
+      "description": "",
+      "required": [
+        "inertia_kg_m2",
+        "friction_nm",
+        "viscous_nm_per_rad_s",
+        "limiter_hysteresis_rpm"
+      ],
+      "properties": {
+        "inertia_kg_m2": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 10,
+          "description": "Combined effective crankshaft inertia"
+        },
+        "friction_nm": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "Constant mechanical friction torque"
+        },
+        "viscous_nm_per_rad_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Speed-proportional friction coefficient"
+        },
+        "limiter_hysteresis_rpm": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 1000,
+          "description": "Fuel-cut limiter re-enable hysteresis"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mechanical": {
+      "type": "object",
+      "description": "",
+      "required": [
+        "model",
+        "valve_mass_kg",
+        "lash_mm",
+        "restitution",
+        "mic_distance_m",
+        "modes"
+      ],
+      "properties": {
+        "model": {
+          "enum": [
+            "legacy",
+            "modal"
+          ]
+        },
+        "valve_mass_kg": {
+          "type": "number",
+          "minimum": 0.005,
+          "maximum": 0.2,
+          "description": "Effective moving valve mass"
+        },
+        "lash_mm": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Effective seating clearance"
+        },
+        "restitution": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Valve-seat restitution"
+        },
+        "mic_distance_m": {
+          "type": "number",
+          "minimum": 0.15,
+          "maximum": 10,
+          "description": "Block microphone distance"
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "",
+            "required": [
+              "frequency_hz",
+              "q",
+              "gain",
+              "weights"
+            ],
+            "properties": {
+              "frequency_hz": {
+                "type": "number",
+                "minimum": 100,
+                "maximum": 12000,
+                "description": "Measured or estimated structural mode"
+              },
+              "q": {
+                "type": "number",
+                "minimum": 0.6,
+                "maximum": 50,
+                "description": "Modal Q"
+              },
+              "gain": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.1,
+                "description": "Force-to-radiation coupling"
+              },
+              "weights": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -1,
+                  "maximum": 1,
+                  "description": "Per-cylinder modal participation"
+                },
+                "minItems": 1,
+                "maxItems": 16,
+                "description": "One weight per cylinder"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 16,
+          "description": "Structural response modes"
+        }
+      },
+      "additionalProperties": false
+    },
+    "cylinders": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "",
+        "required": [
+          "id",
+          "bank",
+          "fire_deg",
+          "primary_length_m",
+          "primary_diameter_m",
+          "primary_end_diameter_m",
+          "fuel_trim"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Unique cylinder identifier"
+          },
+          "bank": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Zero-based exhaust bank index"
+          },
+          "fire_deg": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 719.999,
+            "description": "Firing TDC position in global 720-degree cycle"
+          },
+          "primary_length_m": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 4,
+            "description": "Exhaust primary length m"
+          },
+          "primary_diameter_m": {
+            "type": "number",
+            "minimum": 0.015,
+            "maximum": 0.15,
+            "description": "Primary inside diameter m"
+          },
+          "primary_end_diameter_m": {
+            "type": "number",
+            "minimum": 0.015,
+            "maximum": 0.15,
+            "description": "Primary downstream diameter; area varies linearly"
+          },
+          "fuel_trim": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 1.5,
+            "description": "Per-cylinder heat-release multiplier"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 16,
+      "description": "Explicit firing phase, acoustic bank and primary geometry; runtime checks unique IDs"
+    },
+    "exhaust_banks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "",
+        "required": [
+          "length_m",
+          "diameter_m",
+          "outlet_diameter_m",
+          "gas_temp_k",
+          "attenuation_per_m",
+          "open_reflection",
+          "muffler_cutoff_hz",
+          "backpressure_pa",
+          "pan",
+          "collector_volume_l",
+          "microphone_distance_m",
+          "jet_noise_gain",
+          "radiation_pressure_mix",
+          "radiation_source",
+          "jet_model",
+          "pipe_wall_model",
+          "pipe_wall_temp_k",
+          "pipe_roughness_m",
+          "pipe_heat_scale",
+          "outlet_model",
+          "header_transient_gain",
+          "header_modes"
+        ],
+        "properties": {
+          "length_m": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 5,
+            "description": "Collector-to-outlet effective acoustic length"
+          },
+          "diameter_m": {
+            "type": "number",
+            "minimum": 0.02,
+            "maximum": 0.2,
+            "description": "Collector inlet diameter"
+          },
+          "outlet_diameter_m": {
+            "type": "number",
+            "minimum": 0.02,
+            "maximum": 0.2,
+            "description": "Tailpipe outlet diameter; area varies linearly"
+          },
+          "gas_temp_k": {
+            "type": "number",
+            "minimum": 300,
+            "maximum": 1300,
+            "description": "Mean hot-gas temperature; determines propagation speed"
+          },
+          "attenuation_per_m": {
+            "type": "number",
+            "minimum": 0.001,
+            "maximum": 3,
+            "description": "One-way pressure-amplitude loss nepers per metre"
+          },
+          "open_reflection": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.98,
+            "description": "Low-frequency open-end reflection magnitude"
+          },
+          "muffler_cutoff_hz": {
+            "type": "number",
+            "minimum": 200,
+            "maximum": 18000,
+            "description": "Effective muffler rolloff"
+          },
+          "backpressure_pa": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 50000,
+            "description": "Mean exhaust backpressure above ambient"
+          },
+          "pan": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1,
+            "description": "Stereo outlet panning"
+          },
+          "collector_volume_l": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 8,
+            "description": "Finite-volume collector plenum volume litres"
+          },
+          "microphone_distance_m": {
+            "type": "number",
+            "minimum": 0.15,
+            "maximum": 10,
+            "description": "Free-field microphone distance"
+          },
+          "jet_noise_gain": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Flow-dependent turbulent radiation coupling"
+          },
+          "radiation_pressure_mix": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Near-field pressure body contribution"
+          },
+          "radiation_source": {
+            "enum": [
+              "mass",
+              "volume"
+            ]
+          },
+          "jet_model": {
+            "enum": [
+              "legacy",
+              "strouhal"
+            ]
+          },
+          "pipe_wall_model": {
+            "enum": [
+              "legacy",
+              "physical"
+            ]
+          },
+          "pipe_wall_temp_k": {
+            "type": "number",
+            "minimum": 250,
+            "maximum": 1300,
+            "description": "Prescribed exhaust wall temperature K"
+          },
+          "pipe_roughness_m": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.001,
+            "description": "Pipe roughness in metres"
+          },
+          "pipe_heat_scale": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "description": "Multiplier for convective HTC"
+          },
+          "outlet_model": {
+            "enum": [
+              "pressure",
+              "radiation"
+            ],
+            "description": "Pressure-open baseline or causal unflanged-pipe radiation load; latter requires higher-order solver"
+          },
+          "header_transient_gain": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.05,
+            "description": "Independent broadband header pressure-change radiation coupling"
+          },
+          "header_modes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "",
+              "required": [
+                "frequency_hz",
+                "q",
+                "gain"
+              ],
+              "properties": {
+                "frequency_hz": {
+                  "type": "number",
+                  "minimum": 100,
+                  "maximum": 10000,
+                  "description": "Measured/estimated structural resonance frequency"
+                },
+                "q": {
+                  "type": "number",
+                  "minimum": 0.6,
+                  "maximum": 25,
+                  "description": "Modal quality factor"
+                },
+                "gain": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 0.01,
+                  "description": "Pressure-to-velocity radiation coupling at 1m"
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 8,
+            "description": "Independent header shell radiation modes; empty disables"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 4,
+      "description": "Each bank must own at least one cylinder"
+    },
+    "resonators": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "",
+        "required": [
+          "bank",
+          "length_m",
+          "diameter_m",
+          "gas_temp_k",
+          "attenuation_per_m",
+          "closed_reflection"
+        ],
+        "properties": {
+          "bank": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Collector bank index"
+          },
+          "length_m": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 5,
+            "description": "Closed side-branch acoustic length"
+          },
+          "diameter_m": {
+            "type": "number",
+            "minimum": 0.015,
+            "maximum": 0.2,
+            "description": "Side-branch bore"
+          },
+          "gas_temp_k": {
+            "type": "number",
+            "minimum": 300,
+            "maximum": 1300,
+            "description": "Gas temperature"
+          },
+          "attenuation_per_m": {
+            "type": "number",
+            "minimum": 0.001,
+            "maximum": 3,
+            "description": "Propagation loss nepers/m"
+          },
+          "closed_reflection": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.999,
+            "description": "Closed-end positive reflection magnitude"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 12,
+      "description": "Geometry-defined closed quarter-wave side branches at collectors"
+    }
+  },
+  "additionalProperties": false
+}

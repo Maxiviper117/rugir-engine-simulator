@@ -1,0 +1,347 @@
+namespace rugir
+
+const TAPS:u64=64
+
+fn filter_coeffs(os:u64) -> Vec<f64> {
+    let taps=std.num.max(TAPS,os*16)
+    let coeff:Vec<f64>=[]
+    let cutoff=0.43/os.to_f64()
+    let sum=0.0
+    for i in 0..taps {
+        let k=i.to_f64()-(taps.to_f64()-1.0)*0.5
+        let x=2.0*PI*cutoff*k
+        let sinc=if std.f64.abs(x)<0.000001 {1.0} else {std.f64.sin(x)/x}
+        let w=0.42-0.5*std.f64.cos(2.0*PI*i.to_f64()/(taps-1).to_f64())+0.08*std.f64.cos(4.0*PI*i.to_f64()/(taps-1).to_f64())
+        let h=2.0*cutoff*sinc*w
+        coeff.push(h)
+        sum+=h
+    }
+    for i in 0..taps {coeff[i]/=sum}
+    coeff
+}
+
+fn filtered(buf:Vec<f64>,coef:Vec<f64>,at:u64,channel:u64) -> f64 {
+    let value=0.0
+    let taps=coef.len()
+    for i in 0..taps {value+=coef[i]*buf[channel*taps+(at+taps-i)%taps]}
+    value
+}
+
+fn wav_header(frames:u64,rate:u64,channels:u64,float_output:bool) -> std.bytes.Bytes {
+    let bytes_per_sample:u64=if float_output {4} else {2}
+    let data=frames*channels*bytes_per_sample
+    let header:u64=if float_output {58} else {44}
+    let b=std.bytes.Bytes.with_capacity(header+data)
+    b.push_str("RIFF")
+    b.push_u32_le((header-8+data).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(if float_output {18} else {16})
+    b.push_u16_le(if float_output {3} else {1})
+    b.push_u16_le(channels.to_u16())
+    b.push_u32_le(rate.to_u32())
+    b.push_u32_le((rate*channels*bytes_per_sample).to_u32())
+    b.push_u16_le((channels*bytes_per_sample).to_u16())
+    b.push_u16_le((bytes_per_sample*8).to_u16())
+    if float_output {
+        b.push_u16_le(0)
+        b.push_str("fact")
+        b.push_u32_le(4)
+        b.push_u32_le(frames.to_u32())
+    }
+    b.push_str("data")
+    b.push_u32_le(data.to_u32())
+    b
+}
+
+fn audio_word(x:f64) -> u16 {
+    let v=(clamp(x,-1.0,1.0)*32767.0).to_i64()
+    (v+65536).to_u16()
+}
+
+fn write_sample(mut b:std.bytes.Bytes,x:f64,float_output:bool) {
+    if float_output {b.push_u32_le(std.f32.to_bits(x.to_f32()))}
+    else {b.push_u16_le(audio_word(x))}
+}
+
+@derive(std.Json)
+struct Metrics {
+    frames:u64,
+    simulation_rate:u64,
+    combustion_events:u64,
+    limited_steps:u64,
+    peak_cylinder_pa:f64,
+    min_cylinder_pa:f64,
+    peak_temp_k:f64,
+    peak_raw:f64,
+    rms:f64,
+    clipped_samples:u64,
+    peak_stem_raw:f64,
+    min_rpm:f64,
+    max_rpm:f64,
+    final_rpm:f64,
+    mean_indicated_torque_nm:f64,
+    manifold_min_pa:f64,
+    manifold_max_pa:f64,
+    max_mass_balance_error_kg:f64,
+    max_boost_pa:f64,
+    max_turbo_rpm:f64,
+    gas_max_cfl:f64,
+    gas_max_mass_error_kg:f64,
+    gas_wall_energy_j:f64,
+    gas_max_energy_error_j:f64,
+    gas_max_pressure_pa:f64,
+    displacement_cc:f64
+}
+
+struct Rendered {
+    wav:std.bytes.Bytes,
+    exhaust:std.bytes.Bytes,
+    intake:std.bytes.Bytes,
+    mechanical:std.bytes.Bytes,
+    telemetry:str,
+    metrics:Metrics
+}
+
+fn render(e:Engine,s:Scenario,float_output:bool) -> Option<Rendered> {
+    let rate=(s.sample_rate*s.oversample).to_f64()
+    let dt=1.0/rate
+    let frames=(s.duration_s*s.sample_rate.to_f64()).to_u64()
+    let warm=(s.warmup_s*rate).to_u64()
+    let total=frames*s.oversample+warm
+    let states:Vec<State>=[]
+    let n=e.cylinders.len()
+    for i in 0..n {states.push(initial(e,wrap(-e.cylinders[i].fire_deg)))}
+    let sources:Vec<AcousticSource>=[]
+    let waves=create_acoustics(e,rate)
+    let gas_network=create_gas_network(e,s,dt)
+    let gas_mode=s.exhaust_solver!="waveguide"
+    let higher=s.exhaust_solver=="gasdynamics-rk2" || s.exhaust_solver=="gasdynamics-weno"
+    let weno=s.exhaust_solver=="gasdynamics-weno"
+    let gas_sources:Vec<GasSource>=[]
+    let bank_feedback:Vec<f64>=Vec.filled(n,0.0)
+    let plenum=e.intake.plenum_l*0.001
+    let manifold_mass=e.intake.ambient_pa*plenum/(R*e.intake.air_temp_k)
+    let throttle_cross=area(e.intake.throttle_diameter_mm*0.001)
+    let angle=0.0
+    let speed=s.timeline[0].rpm
+    let initial_omega=speed*2.0*PI/60.0
+    let kinetic=0.5*e.crankshaft.inertia_kg_m2*initial_omega*initial_omega
+    let limiter=false
+    let min_rpm=1000000.0
+    let max_rpm=0.0
+    let key:u64=0
+    let rng=s.seed+1
+    let lp_intake=0.0
+    let dc_intake=0.0
+    let lp_mech=0.0
+    let modal=e.mechanical.model=="modal"
+    let modes=create_mechanical(e,dt)
+    let mechanical_forces:Vec<f64>=Vec.filled(n,0.0)
+    let mechanical_impulses:Vec<f64>=Vec.filled(n,0.0)
+    let intake_coeff=lowpass_coeff(2100.0,rate)
+    let intake_dc_coeff=lowpass_coeff(60.0,rate)
+    let mech_coeff=lowpass_coeff(4300.0,rate)
+    let coeff=filter_coeffs(s.oversample)
+    let taps=coeff.len()
+    let filter:Vec<f64>=Vec.filled(taps*4,0.0)
+    let wav=wav_header(frames,s.sample_rate,2,float_output)
+    let exhaust=wav_header(frames,s.sample_rate,2,float_output)
+    let intake=wav_header(frames,s.sample_rate,1,float_output)
+    let mechanical=wav_header(frames,s.sample_rate,1,float_output)
+    let telemetry="time_s,rpm,throttle,load_nm,fuel_cut,crank_deg,manifold_pa,indicated_torque_nm,running_peak_cylinder_pa,turbo_shaft_rpm,boost_pa,wastegate\n"
+    let turbo=initial_turbo(e.turbo)
+    let turbo_stride=(rate/1000.0).to_u64()
+    let exhaust_accum=0.0
+    let throttle_accum=0.0
+    let turbo_temp=0.0
+    for i in 0..e.exhaust_banks.len() {turbo_temp+=e.exhaust_banks[i].gas_temp_k}
+    turbo_temp/=e.exhaust_banks.len().to_f64()
+    let boost_max=0.0
+    let turbo_rpm_max=0.0
+    let peak=0.0
+    let pmin=10000000.0
+    let tmax=0.0
+    let max_raw=0.0
+    let peak_stem=0.0
+    let sum_squares=0.0
+    let clipped:u64=0
+    let work_out=0.0
+    let rotations=0.0
+    let window_work=0.0
+    let window_rot=0.0
+    let written:u64=0
+    let manifold_min=100000000.0
+    let manifold_max=0.0
+    let mass_error=0.0
+    let events_start:u64=0
+    let limited_start:u64=0
+    for tick in 0..total {
+        let active=tick>=warm
+        let elapsed=if active {(tick-warm).to_f64()*dt} else {0.0}
+        while key+1<s.timeline.len()-1 && elapsed>=s.timeline[key+1].time_s {key+=1}
+        let p=s.timeline[key]
+        let q=s.timeline[key+1]
+        let blend=clamp((elapsed-p.time_s)/(q.time_s-p.time_s),0.0,1.0)
+        let rpm=if active && s.rpm_mode=="dynamic" {speed} else {p.rpm+(q.rpm-p.rpm)*blend}
+        let load=p.load_nm+(q.load_nm-p.load_nm)*blend
+        if rpm>=e.redline_rpm {limiter=true}
+        if rpm<e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm {limiter=false}
+        let throttle=p.throttle+(q.throttle-p.throttle)*blend
+        let delta=rpm*6.0*dt
+        let intake_p=manifold_mass*R*e.intake.air_temp_k/plenum
+        let throttle_area=throttle_cross*(e.intake.idle_area_fraction+(1.0-e.intake.idle_area_fraction)*throttle*throttle)*0.75
+        let throttle_flow=mass_flow(e.intake.ambient_pa+turbo.boost,e.intake.air_temp_k,intake_p,e.intake.air_temp_k,throttle_area)
+        let flow=0.0
+        let exh_flow=0.0
+        let force=0.0
+        let step_work=0.0
+        sources.clear()
+        gas_sources.clear()
+        if tick==warm {
+            for i in 0..n {events_start+=states[i].events
+                limited_start+=states[i].limited}
+        }
+        for i in 0..n {
+            let cylinder=e.cylinders[i]
+            let b=e.exhaust_banks[cylinder.bank]
+            let port=if gas_mode {gas_port(gas_network,i)} else {Prim {rho:1.0,u:0.0,p:0.0,c:0.0,energy:0.0}}
+            let exhaust_p=if gas_mode {port.p} else {e.intake.ambient_pa+b.backpressure_pa+turbo.backpressure+clamp(bank_feedback[i],-10000.0,20000.0)}
+            let exhaust_temp=if gas_mode {port.p/(port.rho*R)} else {b.gas_temp_k}
+            let result=thermodynamic_step(e,cylinder,states[i],angle,delta,dt,intake_p,exhaust_p,exhaust_temp,p.fuel_cut || limiter,s.seed)
+            let temp=result.state.energy/(CV*result.state.mass)
+            if !bounded(result.state.mass,0.000000001,0.1) || !bounded(result.pressure,1.0,35000000.0) || !bounded(temp,100.0,5000.0) {return .None}
+            let residual=std.f64.abs(result.state.mass-states[i].mass-(result.intake_flow-result.exhaust_flow)*dt)
+            mass_error=std.num.max(mass_error,residual)
+            states[i]=result.state
+            flow+=result.intake_flow
+            exh_flow+=std.num.max(result.exhaust_flow,0.0)
+            force+=result.force_delta
+            if modal {
+                let phase=wrap(angle-cylinder.fire_deg)
+                mechanical_forces[i]=(result.pressure-e.intake.ambient_pa)*area(e.bore_mm*0.001)
+                let m=e.mechanical
+                mechanical_impulses[i]=seat_impulse(e.intake_valve,m.lash_mm,m.valve_mass_kg,m.restitution,phase,delta,dt)+seat_impulse(e.exhaust_valve,m.lash_mm,m.valve_mass_kg,m.restitution,phase,delta,dt)
+            }
+            step_work+=result.work
+            sources.push(AcousticSource {exhaust_flow:result.exhaust_flow,valve_open:result.valve_open})
+            gas_sources.push(GasSource {mass_flow:result.exhaust_flow,enthalpy:result.exhaust_enthalpy,jet:result.exhaust_jet})
+            if active {
+                peak=std.num.max(peak,result.pressure)
+                pmin=std.num.min(pmin,result.pressure)
+                tmax=std.num.max(tmax,temp)
+            }
+        }
+        exhaust_accum+=exh_flow
+        throttle_accum+=std.num.max(throttle_flow,0.0)
+        if (tick+1)%turbo_stride==0 {
+            turbo=turbo_step(e.turbo,turbo,exhaust_accum/turbo_stride.to_f64(),throttle_accum/turbo_stride.to_f64(),
+                throttle,e.intake.ambient_pa,turbo_temp,turbo_stride.to_f64()*dt)
+            exhaust_accum=0.0
+            throttle_accum=0.0
+        }
+        manifold_mass+= (throttle_flow-flow)*dt
+        // Reject an unstable time step rather than hiding it with a state clamp.
+        if !bounded(manifold_mass,0.00000001,1.0) {return .None}
+        if active {
+            manifold_min=std.num.min(manifold_min,intake_p)
+            manifold_max=std.num.max(manifold_max,intake_p)
+            boost_max=std.num.max(boost_max,turbo.boost)
+            turbo_rpm_max=std.num.max(turbo_rpm_max,turbo.shaft_rpm)
+        }
+        let sound=if gas_mode {
+            let .Some(sound)=if higher {gas_network_higher(e,mut gas_network,gas_sources,dt,turbo.backpressure,weno)} else {gas_network_step(e,mut gas_network,gas_sources,dt,turbo.backpressure)} else {return .None}
+            sound
+        } else {
+            let sound=advance_waveguide(e,mut waves,sources)
+            for i in 0..n {bank_feedback[i]=waves.in_b[i]}
+            sound
+        }
+        // Intake mouth flow/pressure ripple and mechanical pressure forcing.
+        // Seeded airflow turbulence is modulated by actual throttle flow.
+        rng=(rng*48271)%2147483647
+        let noise=rng.to_f64()/1073741823.5-1.0
+        let raw_intake=throttle_flow*95000.0*(1.0+noise*0.035)
+        dc_intake+=intake_dc_coeff*(raw_intake-dc_intake)
+        lp_intake+=intake_coeff*(raw_intake-dc_intake-lp_intake)
+        lp_mech+=mech_coeff*(force*35.0-lp_mech)
+        let at=tick%taps
+        filter[at]=sound.0
+        filter[taps+at]=sound.1
+        filter[2*taps+at]=lp_intake+turbo_audio(e.turbo,mut turbo,rate)
+        filter[3*taps+at]=if modal {structural_audio(e,mut modes,mechanical_forces,mechanical_impulses)*100000.0/30.0} else {lp_mech}
+        if active {
+            min_rpm=std.num.min(min_rpm,rpm)
+            max_rpm=std.num.max(max_rpm,rpm)
+            if s.rpm_mode=="dynamic" {
+                let omega=rpm*2.0*PI/60.0
+                let resistance=load+e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*omega
+                kinetic+=step_work-resistance*delta*PI/180.0
+                if !std.f64.is_finite(kinetic) || kinetic<=0.0 {return .None}
+                speed=std.f64.sqrt(2.0*kinetic/e.crankshaft.inertia_kg_m2)*60.0/(2.0*PI)
+                if !bounded(speed,180.0,e.redline_rpm*1.15) {return .None}
+            } else {speed=rpm}
+            work_out+=step_work
+            rotations+=delta*PI/180.0
+            window_work+=step_work
+            window_rot+=delta*PI/180.0
+            if (tick-warm)%s.oversample==s.oversample-1 {
+                let divisor=if gas_mode {30.0} else {100000.0}
+                let l=filtered(filter,coeff,at,0)*s.output_gain/divisor
+                let r=filtered(filter,coeff,at,1)*s.output_gain/divisor
+                let i=filtered(filter,coeff,at,2)*s.output_gain*s.intake_gain/100000.0
+                let m=filtered(filter,coeff,at,3)*s.output_gain*s.mechanical_gain/100000.0
+                let mixl=l+i+m
+                let mixr=r+i+m
+                if !std.f64.is_finite(mixl) || !std.f64.is_finite(mixr) {return .None}
+                max_raw=std.num.max(max_raw,std.num.max(std.f64.abs(mixl),std.f64.abs(mixr)))
+                sum_squares+=mixl*mixl+mixr*mixr
+                peak_stem=std.num.max(peak_stem,std.num.max(std.num.max(std.f64.abs(l),std.f64.abs(r)),std.num.max(std.f64.abs(i),std.f64.abs(m))))
+                if std.f64.abs(mixl)>1.0 {clipped+=1}
+                if std.f64.abs(mixr)>1.0 {clipped+=1}
+                write_sample(mut wav,mixl,float_output)
+                write_sample(mut wav,mixr,float_output)
+                write_sample(mut exhaust,l,float_output)
+                write_sample(mut exhaust,r,float_output)
+                write_sample(mut intake,i,float_output)
+                write_sample(mut mechanical,m,float_output)
+                written+=1
+                if written%(s.sample_rate/100)==0 {
+                    let torque=window_work/window_rot
+                    telemetry.push("$elapsed,$rpm,$throttle,$load,${p.fuel_cut || limiter},$angle,$intake_p,$torque,$peak,${turbo.shaft_rpm},${turbo.boost},${turbo.wastegate}\n")
+                    window_work=0.0
+                    window_rot=0.0
+                }
+            }
+        }
+        angle=wrap(angle+delta)
+    }
+    let events:u64=0
+    let limited:u64=0
+    for i in 0..n {events+=states[i].events
+        limited+=states[i].limited}
+    let metrics=Metrics {frames:written,simulation_rate:rate.to_u64(),combustion_events:events-events_start,limited_steps:limited-limited_start,
+        peak_cylinder_pa:peak,min_cylinder_pa:pmin,peak_temp_k:tmax,peak_raw:max_raw,rms:std.f64.sqrt(sum_squares/(written*2).to_f64()),clipped_samples:clipped,peak_stem_raw:peak_stem,min_rpm:min_rpm,max_rpm:max_rpm,final_rpm:speed,
+        mean_indicated_torque_nm:work_out/rotations,manifold_min_pa:manifold_min,manifold_max_pa:manifold_max,max_mass_balance_error_kg:mass_error,max_boost_pa:boost_max,max_turbo_rpm:turbo_rpm_max,gas_max_cfl:gas_network.max_cfl,gas_max_mass_error_kg:gas_network.max_mass_error,gas_wall_energy_j:gas_network.wall_energy_total,gas_max_energy_error_j:gas_network.max_energy_error,gas_max_pressure_pa:gas_network.max_pipe_pressure,displacement_cc:area(e.bore_mm*0.001)*e.stroke_mm*0.001*n.to_f64()*1000000.0}
+    .Some(Rendered {wav:move wav,exhaust:move exhaust,intake:move intake,mechanical:move mechanical,telemetry:move telemetry,metrics:metrics})
+}
+
+test "FIR unity dc and symmetric taps" {
+    let c=filter_coeffs(4)
+    let sum=0.0
+    for i in 0..TAPS {sum+=c[i]
+        assert std.f64.abs(c[i]-c[TAPS-1-i])<1e-12}
+    assert std.f64.abs(sum-1.0)<1e-12
+}
+
+ test "high resolution decimator preserves DC and suppresses Nyquist" {
+    let c=filter_coeffs(16)
+    assert c.len()==256
+    let sum=0.0
+    let ny=0.0
+    for i in 0..c.len() {
+        sum+=c[i]
+        ny+=if i%2==0 {c[i]} else {-c[i]}
+    }
+    assert std.f64.abs(sum-1.0)<1e-12
+    assert std.f64.abs(ny)<1e-10
+}

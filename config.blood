@@ -1,0 +1,325 @@
+namespace rugir
+
+@derive(std.Json, Copy)
+struct Cylinder {
+    id: u64,
+    bank: u64,
+    fire_deg: f64,
+    primary_length_m: f64,
+    primary_diameter_m: f64,
+    primary_end_diameter_m:f64,
+    fuel_trim: f64
+}
+
+@derive(std.Json, Copy)
+struct Valve {
+    open_deg: f64,
+    duration_deg: f64,
+    diameter_mm: f64,
+    max_lift_mm: f64,
+    count: u64,
+    discharge: f64
+}
+
+@derive(std.Json)
+struct Combustion {
+    model: str,
+    spark_advance_deg: f64,
+    burn_duration_deg: f64,
+    wiebe_shape: f64,
+    efficiency: f64,
+    air_fuel_ratio: f64,
+    fuel_lhv_j_kg: f64,
+    wall_temp_k: f64,
+    wall_h_w_m2k: f64,
+    cycle_variation: f64,
+    burn_rpm_exponent: f64
+}
+
+@derive(std.Json, Copy)
+struct Intake {
+    plenum_l: f64,
+    throttle_diameter_mm: f64,
+    idle_area_fraction: f64,
+    air_temp_k: f64,
+    ambient_pa: f64
+}
+
+@derive(std.Json,Copy)
+struct HeaderMode {frequency_hz:f64,q:f64,gain:f64}
+
+@derive(std.Json)
+struct Exhaust {
+    length_m: f64,
+    diameter_m: f64,
+    outlet_diameter_m:f64,
+    gas_temp_k: f64,
+    attenuation_per_m: f64,
+    open_reflection: f64,
+    muffler_cutoff_hz: f64,
+    backpressure_pa: f64,
+    pan: f64,
+    collector_volume_l: f64,
+    microphone_distance_m: f64,
+    jet_noise_gain: f64,
+    radiation_pressure_mix: f64,
+    header_modes: Vec<HeaderMode>,
+    header_transient_gain:f64,
+    outlet_model:str,
+    pipe_wall_model:str,
+    pipe_wall_temp_k:f64,
+    pipe_roughness_m:f64,
+    pipe_heat_scale:f64,
+    radiation_source:str,
+    jet_model:str
+}
+
+@derive(std.Json)
+struct Turbo {
+    enabled: bool,
+    count: u64,
+    inertia_kg_m2: f64,
+    compressor_radius_m: f64,
+    compressor_efficiency: f64,
+    turbine_efficiency: f64,
+    turbine_throat_m2: f64,
+    wastegate_area_m2: f64,
+    max_shaft_rpm: f64,
+    max_boost_pa: f64,
+    drag_w_at_max: f64,
+    blade_count: u64,
+    whistle_gain: f64
+}
+
+@derive(std.Json, Copy)
+struct Crankshaft {
+    inertia_kg_m2: f64,
+    friction_nm: f64,
+    viscous_nm_per_rad_s: f64,
+    limiter_hysteresis_rpm: f64
+}
+
+@derive(std.Json, Copy)
+struct Resonator {
+    bank: u64,
+    length_m: f64,
+    diameter_m: f64,
+    gas_temp_k: f64,
+    attenuation_per_m: f64,
+    closed_reflection: f64
+}
+
+@derive(std.Json)
+struct BlockMode {frequency_hz:f64,q:f64,gain:f64,weights:Vec<f64>}
+@derive(std.Json)
+struct Mechanical {model:str,valve_mass_kg:f64,lash_mm:f64,restitution:f64,mic_distance_m:f64,modes:Vec<BlockMode>}
+@derive(std.Json)
+struct Engine {
+    schema_version: u64,
+    name: str,
+    bore_mm: f64,
+    stroke_mm: f64,
+    rod_mm: f64,
+    compression_ratio: f64,
+    redline_rpm: f64,
+    intake_valve: Valve,
+    exhaust_valve: Valve,
+    combustion: Combustion,
+    intake: Intake,
+    turbo: Turbo,
+    crankshaft: Crankshaft,
+    mechanical:Mechanical,
+    cylinders: Vec<Cylinder>,
+    exhaust_banks: Vec<Exhaust>,
+    resonators: Vec<Resonator>
+}
+
+@derive(std.Json, Copy)
+struct Point {
+    time_s: f64,
+    rpm: f64,
+    throttle: f64,
+    fuel_cut: bool,
+    load_nm: f64
+}
+
+@derive(std.Json)
+struct Scenario {
+    schema_version: u64,
+    rpm_mode: str,
+    exhaust_solver: str,
+    cell_size_m: f64,
+    duration_s: f64,
+    warmup_s: f64,
+    sample_rate: u64,
+    oversample: u64,
+    output_gain: f64,
+    intake_gain: f64,
+    mechanical_gain: f64,
+    seed: u64,
+    timeline: Vec<Point>
+}
+
+fn bounded(x: f64, lo: f64, hi: f64) -> bool {
+    std.f64.is_finite(x) && x >= lo && x <= hi
+}
+
+fn check_valve(v: Valve) -> bool {
+    bounded(v.open_deg,0.0,719.999) && bounded(v.duration_deg,90.0,360.0) &&
+    bounded(v.diameter_mm,10.0,70.0) && bounded(v.max_lift_mm,1.0,22.0) &&
+    v.count >= 1 && v.count <= 4 && bounded(v.discharge,0.1,1.0)
+}
+
+fn validate(e: Engine, s: Scenario) -> str {
+    if !(e.combustion.model=="wiebe" || e.combustion.model=="flame") {return "invalid combustion model"}
+    if e.schema_version != 1 || s.schema_version != 1 { return "schema_version must be 1" }
+    if e.name.len() == 0 || e.name.len() > 128 || !bounded(e.bore_mm,30.0,150.0) ||
+       !bounded(e.stroke_mm,25.0,160.0) || !bounded(e.rod_mm,e.stroke_mm*0.7,400.0) ||
+       !bounded(e.compression_ratio,5.0,20.0) || !bounded(e.redline_rpm,1000.0,20000.0) {
+        return "invalid engine geometry"
+    }
+    if e.cylinders.len() < 1 || e.cylinders.len() > 16 || e.exhaust_banks.len() < 1 || e.exhaust_banks.len() > 4 { return "invalid cylinder or exhaust bank count" }
+    if !check_valve(e.intake_valve) || !check_valve(e.exhaust_valve) { return "invalid valve specification" }
+    let mech=e.mechanical
+    if !(mech.model=="legacy" || mech.model=="modal") || !bounded(mech.valve_mass_kg,0.005,0.2) || !bounded(mech.lash_mm,0.0,1.0) ||
+       mech.lash_mm>=e.intake_valve.max_lift_mm || mech.lash_mm>=e.exhaust_valve.max_lift_mm ||
+       !bounded(mech.restitution,0.0,1.0) || !bounded(mech.mic_distance_m,0.15,10.0) || mech.modes.len()>16 {return "invalid mechanical model"}
+    for i in 0..mech.modes.len() {
+      let mode=mech.modes[i]
+      if !bounded(mode.frequency_hz,100.0,12000.0) || !bounded(mode.q,0.6,50.0) || !bounded(mode.gain,0.0,0.1) || mode.weights.len()!=e.cylinders.len(){return "invalid structural mode"}
+      for j in 0..mode.weights.len(){if !bounded(mode.weights[j],-1.0,1.0){return "invalid structural mode shape"}}
+    }
+    let c = e.combustion
+    if !bounded(c.spark_advance_deg,0.0,60.0) || !bounded(c.burn_duration_deg,15.0,100.0) ||
+       !bounded(c.wiebe_shape,0.5,4.0) || !bounded(c.efficiency,0.1,1.0) ||
+       !bounded(c.air_fuel_ratio,8.0,25.0) || !bounded(c.fuel_lhv_j_kg,20000000.0,50000000.0) ||
+       !bounded(c.wall_temp_k,300.0,650.0) || !bounded(c.wall_h_w_m2k,10.0,1000.0) || !bounded(c.cycle_variation,0.0,0.25) || !bounded(c.burn_rpm_exponent,0.0,0.8) { return "invalid combustion" }
+    let a = e.intake
+    if !bounded(a.plenum_l,0.2,30.0) || !bounded(a.throttle_diameter_mm,10.0,150.0) ||
+       !bounded(a.idle_area_fraction,0.001,0.2) || !bounded(a.air_temp_k,240.0,500.0) ||
+       !bounded(a.ambient_pa,60000.0,120000.0) { return "invalid intake" }
+    let crank=e.crankshaft
+    if !bounded(crank.inertia_kg_m2,0.01,10.0) || !bounded(crank.friction_nm,0.0,200.0) ||
+       !bounded(crank.viscous_nm_per_rad_s,0.0,5.0) || !bounded(crank.limiter_hysteresis_rpm,50.0,1000.0) {return "invalid crankshaft"}
+    let tb=e.turbo
+    if tb.count<1 || tb.count>4 || !bounded(tb.inertia_kg_m2,0.000001,0.001) ||
+       !bounded(tb.compressor_radius_m,0.012,0.075) || !bounded(tb.compressor_efficiency,0.25,0.9) ||
+       !bounded(tb.turbine_efficiency,0.25,0.9) || !bounded(tb.turbine_throat_m2,0.00005,0.005) ||
+       !bounded(tb.wastegate_area_m2,0.00002,0.006) || !bounded(tb.max_shaft_rpm,30000.0,250000.0) ||
+       !bounded(tb.max_boost_pa,0.0,200000.0) || !bounded(tb.drag_w_at_max,1.0,3000.0) ||
+       tb.blade_count<4 || tb.blade_count>25 || !bounded(tb.whistle_gain,0.0,1.0) {return "invalid turbo specification"}
+    for i in 0..e.cylinders.len() {
+        let x = e.cylinders[i]
+        if x.id == 0 || x.id > 2147483647 || x.bank >= e.exhaust_banks.len() || !bounded(x.fire_deg,0.0,719.999) ||
+           !bounded(x.primary_length_m,0.05,4.0) || !bounded(x.primary_diameter_m,0.015,0.15) || !bounded(x.primary_end_diameter_m,0.015,0.15) ||
+           !bounded(x.fuel_trim,0.5,1.5) { return "invalid cylinder specification" }
+        for j in 0..i {
+            if e.cylinders[j].id == x.id { return "duplicate cylinder id" }
+        }
+    }
+    for i in 0..e.exhaust_banks.len() {
+        let b = e.exhaust_banks[i]
+        if !bounded(b.length_m,0.1,5.0) || !bounded(b.diameter_m,0.02,0.2) || !bounded(b.outlet_diameter_m,0.02,0.2) ||
+           !bounded(b.gas_temp_k,300.0,1300.0) || !bounded(b.attenuation_per_m,0.001,3.0) ||
+           !bounded(b.open_reflection,0.0,0.98) || !bounded(b.muffler_cutoff_hz,200.0,18000.0) ||
+           !bounded(b.backpressure_pa,0.0,50000.0) || !bounded(b.pan,-1.0,1.0) || !bounded(b.collector_volume_l,0.1,8.0) || !bounded(b.microphone_distance_m,0.15,10.0) || !bounded(b.jet_noise_gain,0.0,1.0) || !bounded(b.radiation_pressure_mix,0.0,1.0) || b.header_modes.len()>8 || !bounded(b.header_transient_gain,0.0,0.05) || !(b.outlet_model=="pressure" || b.outlet_model=="radiation") || !(b.pipe_wall_model=="legacy" || b.pipe_wall_model=="physical") || !bounded(b.pipe_wall_temp_k,250.0,1300.0) || !bounded(b.pipe_roughness_m,0.0,0.001) || !bounded(b.pipe_heat_scale,0.0,2.0) || !(b.radiation_source=="mass" || b.radiation_source=="volume") || !(b.jet_model=="legacy" || b.jet_model=="strouhal") { return "invalid exhaust bank" }
+        for j in 0..b.header_modes.len() {
+            let x=b.header_modes[j]
+            if !bounded(x.frequency_hz,100.0,10000.0) || !bounded(x.q,0.6,25.0) || !bounded(x.gain,0.0,0.01) {return "invalid header mode"}
+        }
+        let members: u64 = 0
+        for j in 0..e.cylinders.len() { if e.cylinders[j].bank == i { members += 1 } }
+        if members == 0 { return "exhaust bank has no cylinders" }
+    }
+    if e.resonators.len()>12 {return "too many exhaust resonators"}
+    for i in 0..e.resonators.len() {
+        let r=e.resonators[i]
+        if r.bank>=e.exhaust_banks.len() || !bounded(r.length_m,0.05,5.0) ||
+           !bounded(r.diameter_m,0.015,0.2) || !bounded(r.gas_temp_k,300.0,1300.0) ||
+           !bounded(r.attenuation_per_m,0.001,3.0) || !bounded(r.closed_reflection,0.0,0.999) {return "invalid resonator"}
+    }
+    if s.exhaust_solver=="waveguide" || s.exhaust_solver=="gasdynamics" {
+        if s.oversample>4 || s.cell_size_m<0.02 {return "fine-resolution mode requires higher-order solver"}
+        for i in 0..e.cylinders.len() {if e.cylinders[i].primary_diameter_m!=e.cylinders[i].primary_end_diameter_m {return "taper requires higher-order solver"}}
+        for i in 0..e.exhaust_banks.len() {if e.exhaust_banks[i].diameter_m!=e.exhaust_banks[i].outlet_diameter_m || e.exhaust_banks[i].outlet_model!="pressure" || e.exhaust_banks[i].pipe_wall_model!="legacy" || e.exhaust_banks[i].radiation_source!="mass" || e.exhaust_banks[i].jet_model!="legacy" {return "taper requires higher-order solver"}}
+    }
+    if !(s.exhaust_solver=="waveguide" || s.exhaust_solver=="gasdynamics" || s.exhaust_solver=="gasdynamics-rk2" || s.exhaust_solver=="gasdynamics-weno") || !bounded(s.cell_size_m,0.005,0.12) {return "invalid exhaust solver"}
+    if !(s.rpm_mode=="prescribed" || s.rpm_mode=="dynamic") || !bounded(s.duration_s,0.1,60.0) || !bounded(s.warmup_s,0.1,5.0) ||
+       !(s.sample_rate == 44100 || s.sample_rate == 48000) || !(s.oversample == 2 || s.oversample == 4 || s.oversample == 8 || s.oversample == 16) ||
+       !bounded(s.output_gain,0.001,10.0) || !bounded(s.intake_gain,0.0,2.0) ||
+       !bounded(s.mechanical_gain,0.0,2.0) || s.seed > 2147483646 || s.timeline.len() < 2 || s.timeline.len() > 2048 { return "invalid render parameters" }
+    if s.timeline[0].time_s != 0.0 || s.timeline[s.timeline.len()-1].time_s != s.duration_s { return "timeline must span zero to duration" }
+    for i in 0..s.timeline.len() {
+        let x = s.timeline[i]
+        if !bounded(x.time_s,0.0,s.duration_s) || !bounded(x.rpm,300.0,e.redline_rpm) || !bounded(x.throttle,0.0,1.0) || !bounded(x.load_nm,0.0,2000.0) { return "invalid timeline point" }
+        if i > 0 && x.time_s <= s.timeline[i-1].time_s { return "timeline must increase strictly" }
+    }
+    ""
+}
+
+// Strict object key admission complements the typed std.Json decoder.
+// Duplicate or misspelled keys are rejected rather than silently defaulted.
+fn object_keys(cursor:std.json.Cursor, allowed:Vec<str>) -> bool fails {std.json.Bad} {
+    let seen:Vec<str>=[]
+    let scan=std.json.Cursor.new(cursor.raw()?)
+    while scan.next_field()? is .Some(field) {
+        let key=field.key_str()?
+        if !allowed.contains(key) || seen.contains(key) {return false}
+        seen.push(key)
+    }
+    seen.len()==allowed.len()
+}
+
+fn strict_engine(text:str) -> bool fails {std.json.Bad} {
+    let bytes=std.bytes.of_str(text)
+    let cursor=std.json.Cursor.new(bytes)
+    if !object_keys(cursor,["schema_version","name","bore_mm","stroke_mm","rod_mm","compression_ratio","redline_rpm","intake_valve","exhaust_valve","combustion","intake","turbo","crankshaft","mechanical","cylinders","exhaust_banks","resonators"])? {return false}
+    let intake=cursor.field("intake")?
+    if !object_keys(intake,["plenum_l","throttle_diameter_mm","idle_area_fraction","air_temp_k","ambient_pa"])? {return false}
+    if !object_keys(cursor.field("turbo")?,["enabled","count","inertia_kg_m2","compressor_radius_m","compressor_efficiency","turbine_efficiency","turbine_throat_m2","wastegate_area_m2","max_shaft_rpm","max_boost_pa","drag_w_at_max","blade_count","whistle_gain"])? {return false}
+    if !object_keys(cursor.field("crankshaft")?,["inertia_kg_m2","friction_nm","viscous_nm_per_rad_s","limiter_hysteresis_rpm"])? {return false}
+    let mechanical=cursor.field("mechanical")?
+    if !object_keys(mechanical,["model","valve_mass_kg","lash_mm","restitution","mic_distance_m","modes"])? {return false}
+    let modes=mechanical.field("modes")?
+    while modes.next_elem()? is .Some(mode) {if !object_keys(mode,["frequency_hz","q","gain","weights"])? {return false}}
+    let combustion=cursor.field("combustion")?
+    if !object_keys(combustion,["model","spark_advance_deg","burn_duration_deg","wiebe_shape","efficiency","air_fuel_ratio","fuel_lhv_j_kg","wall_temp_k","wall_h_w_m2k","cycle_variation","burn_rpm_exponent"])? {return false}
+    for name in ["intake_valve","exhaust_valve"] {
+        if !object_keys(cursor.field(name)?,["open_deg","duration_deg","diameter_mm","max_lift_mm","count","discharge"])? {return false}
+    }
+    let cylinders=cursor.field("cylinders")?
+    while cylinders.next_elem()? is .Some(c) {
+        if !object_keys(c,["id","bank","fire_deg","primary_length_m","primary_diameter_m","primary_end_diameter_m","fuel_trim"])? {return false}
+    }
+    let exhaust=cursor.field("exhaust_banks")?
+    while exhaust.next_elem()? is .Some(b) {
+        if !object_keys(b,["length_m","diameter_m","outlet_diameter_m","gas_temp_k","attenuation_per_m","open_reflection","muffler_cutoff_hz","backpressure_pa","pan","collector_volume_l","microphone_distance_m","jet_noise_gain","radiation_pressure_mix","header_modes","header_transient_gain","outlet_model","pipe_wall_model","pipe_wall_temp_k","pipe_roughness_m","pipe_heat_scale","radiation_source","jet_model"])? {return false}
+        let modes=b.field("header_modes")?
+        while modes.next_elem()? is .Some(mode) {if !object_keys(mode,["frequency_hz","q","gain"])? {return false}}
+    }
+    let resonators=cursor.field("resonators")?
+    while resonators.next_elem()? is .Some(r) {
+        if !object_keys(r,["bank","length_m","diameter_m","gas_temp_k","attenuation_per_m","closed_reflection"])? {return false}
+    }
+    true
+}
+
+fn strict_scenario(text:str) -> bool fails {std.json.Bad} {
+    let bytes=std.bytes.of_str(text)
+    let cursor=std.json.Cursor.new(bytes)
+    if !object_keys(cursor,["schema_version","rpm_mode","exhaust_solver","cell_size_m","duration_s","warmup_s","sample_rate","oversample","output_gain","intake_gain","mechanical_gain","seed","timeline"])? {return false}
+    let timeline=cursor.field("timeline")?
+    while timeline.next_elem()? is .Some(p) {
+        if !object_keys(p,["time_s","rpm","throttle","fuel_cut","load_nm"])? {return false}
+    }
+    true
+}
+
+test "strict key contract rejects duplicates and unknown fields" {
+    let good=std.bytes.of_str("{\"a\":1,\"b\":2}")
+    let bad=std.bytes.of_str("{\"a\":1,\"a\":2}")
+    let unknown=std.bytes.of_str("{\"a\":1,\"c\":2}")
+    assert object_keys(std.json.Cursor.new(good),["a","b"])?
+    assert !object_keys(std.json.Cursor.new(bad),["a","b"])?
+    assert !object_keys(std.json.Cursor.new(unknown),["a","b"])?
+}

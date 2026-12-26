@@ -1,0 +1,191 @@
+namespace rugir
+
+const PI: f64 = 3.141592653589793
+const R: f64 = 287.0
+const GAMMA: f64 = 1.35
+const CV: f64 = R/(GAMMA-1.0)
+const CP: f64 = CV+R
+
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn area(d: f64) -> f64 { PI*d*d*0.25 }
+fn wrap(x: f64) -> f64 { x - 720.0*std.f64.floor(x/720.0) }
+
+fn volume(bore: f64, stroke: f64, rod: f64, clearance: f64, angle: f64) -> f64 {
+    let t = angle*PI/180.0
+    let r = stroke*0.5
+    let sh = r*std.f64.sin(t)
+    clearance + area(bore)*(r*(1.0-std.f64.cos(t))+rod-std.f64.sqrt(rod*rod-sh*sh))
+}
+
+fn valve_area(v: Valve, phase: f64) -> f64 {
+    let x = wrap(phase-v.open_deg)/v.duration_deg
+    if x >= 1.0 { return 0.0 }
+    let sin = std.f64.sin(PI*x)
+    let d = v.diameter_mm*0.001
+    let lift = v.max_lift_mm*0.001*sin*sin
+    std.num.min(PI*d*lift,area(d))*v.count.to_f64()*v.discharge
+}
+
+// Quasi-steady compressible isentropic orifice, including choked flow.
+// Positive means a -> b. Upstream reservoir temperature determines enthalpy.
+fn mass_flow(pa: f64, ta: f64, pb: f64, tb: f64, flow_area: f64) -> f64 {
+    if flow_area == 0.0 || pa == pb { return 0.0 }
+    let p = std.num.max(pa,pb)
+    let t = if pa > pb { ta } else { tb }
+    let ratio = std.num.min(pa,pb)/p
+    let crit = std.f64.pow(2.0/(GAMMA+1.0),GAMMA/(GAMMA-1.0))
+    let z = std.num.max(ratio,crit)
+    let factor = 2.0*GAMMA/(R*(GAMMA-1.0))*(std.f64.pow(z,2.0/GAMMA)-std.f64.pow(z,(GAMMA+1.0)/GAMMA))
+    let m = flow_area*p/std.f64.sqrt(t)*std.f64.sqrt(std.num.max(factor,0.0))
+    if pa > pb { m } else { -m }
+}
+
+fn burned(phase: f64, c: Combustion,duration:f64) -> f64 {
+    let x = (phase + c.spark_advance_deg)/duration
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    (1.0-std.f64.exp(-6.9*std.f64.pow(x,c.wiebe_shape+1.0)))/(1.0-std.f64.exp(-6.9))
+}
+
+@derive(Copy)
+struct State {
+    mass: f64,
+    fresh: f64,
+    energy: f64,
+    burn_air: f64,
+    burn_heat: f64,
+    burn_duration: f64,
+    flame_speed: f64,
+    flame_radius: f64,
+    flame_height: f64,
+    burned_fraction: f64,
+    events: u64,
+    limited: u64
+}
+
+fn initial(e: Engine, phase: f64) -> State {
+    let bore=e.bore_mm*0.001
+    let stroke=e.stroke_mm*0.001
+    let v=volume(bore,stroke,e.rod_mm*0.001,area(bore)*stroke/(e.compression_ratio-1.0),phase)
+    let m=e.intake.ambient_pa*v/(R*e.intake.air_temp_k)
+    State {mass:m,fresh:m,energy:m*CV*e.intake.air_temp_k,burn_air:0.0,burn_heat:0.0,burn_duration:e.combustion.burn_duration_deg,flame_speed:0.0,flame_radius:0.0,flame_height:0.0,burned_fraction:0.0,events:0,limited:0}
+}
+
+struct Step {
+    state: State,
+    intake_flow: f64,
+    exhaust_flow: f64,
+    valve_open: f64,
+    force_delta: f64,
+    work: f64,
+    pressure:f64,
+    exhaust_enthalpy:f64,
+    exhaust_jet:f64
+}
+
+fn signed_phase(a: f64) -> f64 { if a > 360.0 { a-720.0 } else { a } }
+
+fn thermodynamic_step(e: Engine, c: Cylinder, st: State, angle: f64, delta_deg: f64, dt: f64, intake_p: f64, exhaust_p: f64, exhaust_temp:f64, fuel_cut: bool, seed:u64) -> Step {
+    let p0=wrap(angle-c.fire_deg)
+    let p1=wrap(p0+delta_deg)
+    let bore=e.bore_mm*0.001
+    let stroke=e.stroke_mm*0.001
+    let clearance=area(bore)*stroke/(e.compression_ratio-1.0)
+    let old_vol=volume(bore,stroke,e.rod_mm*0.001,clearance,p0)
+    let vol=volume(bore,stroke,e.rod_mm*0.001,clearance,p1)
+    let old_pressure=(GAMMA-1.0)*st.energy/old_vol
+    let state=st
+    let before=state.energy
+    state.energy *= std.f64.pow(old_vol/vol,GAMMA-1.0)
+    let work=before-state.energy
+    let a=signed_phase(p0)
+    let b=signed_phase(p1)
+    let start=-e.combustion.spark_advance_deg
+    if a <= start && b > start {
+        state.burn_air = if fuel_cut {0.0} else {state.fresh}
+        if !fuel_cut {state.events += 1}
+        let random= ((seed+c.id*104729+state.events*65837)*48271)%2147483647
+        let variation=(random.to_f64()/1073741823.5-1.0)*e.combustion.cycle_variation
+        let dilution=clamp(1.0-state.fresh/state.mass,0.0,1.0)
+        let mix_variation=variation*(0.5+0.5*dilution)
+        state.burn_heat=state.burn_air/e.combustion.air_fuel_ratio*e.combustion.fuel_lhv_j_kg*e.combustion.efficiency*c.fuel_trim*(1.0+mix_variation)
+        let rpm=delta_deg/(6.0*dt)
+        // Turbulent flame speed: laminar temperature/pressure correction,
+        // piston-speed-dependent turbulence, residual dilution.
+        let temp=state.energy/(state.mass*CV)
+        let pressure=(GAMMA-1.0)*state.energy/vol
+        let er=14.7/e.combustion.air_fuel_ratio
+        let laminar=std.num.max(0.03,(0.305-0.549*(er-1.21)*(er-1.21))*std.f64.pow(temp/298.0,2.4-0.271*std.f64.pow(er,3.51))*std.f64.pow(pressure/101325.0,-0.357+0.14*std.f64.pow(er,2.77)))
+        let turbulence=stroke*rpm/60.0
+        state.flame_speed=clamp(std.num.max(3.0*laminar,1.5*turbulence)*(1.0-0.65*dilution)*(1.0+mix_variation),0.05,40.0)
+        state.flame_radius=0.0
+        state.flame_height=0.0
+        state.burned_fraction=0.0
+        state.burn_duration=e.combustion.burn_duration_deg*clamp(std.f64.pow(rpm/3000.0,e.combustion.burn_rpm_exponent)*(1.0-mix_variation),0.6,1.65)
+    }
+    let burn=if e.combustion.model=="flame" {
+        // Cylindrical flame envelope, expanded axially with the moving piston.
+        // Stop heat release once the exhaust opens; never exceed available fuel.
+        if b>=start && b<e.exhaust_valve.open_deg && state.burn_air>0.0 {
+            let height=vol/area(bore)
+            let old_height=std.num.min(height,state.flame_height*vol/old_vol)
+            let prior=state.flame_radius*state.flame_radius*PI*old_height/vol
+            state.flame_radius=std.num.min(bore*0.5,state.flame_radius+state.flame_speed*dt)
+            state.flame_height=std.num.min(height,old_height+state.flame_speed*dt)
+            let fraction=state.flame_radius*state.flame_radius*PI*state.flame_height/vol
+            let inc=clamp(fraction-prior,0.0,1.0-state.burned_fraction)
+            state.burned_fraction+=inc
+            inc
+        } else {0.0}
+    } else {std.num.max(0.0,burned(b,e.combustion,state.burn_duration)-burned(a,e.combustion,state.burn_duration))}
+    state.energy += state.burn_heat*burn
+    state.fresh = std.num.max(0.0,state.fresh-state.burn_air*burn)
+    let temp=state.energy/(state.mass*CV)
+    let wall_area=2.0*area(bore)+4.0*vol/bore
+    state.energy -= e.combustion.wall_h_w_m2k*wall_area*(temp-e.combustion.wall_temp_k)*dt
+    let t=state.energy/(state.mass*CV)
+    let pressure=state.mass*R*t/vol
+    let ia=valve_area(e.intake_valve,p1)
+    let ea=valve_area(e.exhaust_valve,p1)
+    let input=mass_flow(intake_p,e.intake.air_temp_k,pressure,t,ia)
+    let output=mass_flow(pressure,t,exhaust_p,exhaust_temp,ea)
+    let outflow=std.num.max(-input,0.0)+std.num.max(output,0.0)
+    // A positivity guard bounds mass and enthalpy leaving per step. Count
+    // every activation so an unsafe integration resolution can't hide.
+    let ratio=if outflow*dt > state.mass*0.15 {
+        state.limited += 1
+        state.mass*0.15/(outflow*dt)
+    } else {1.0}
+    let i=if input < 0.0 {input*ratio} else {input}
+    let o=if output > 0.0 {output*ratio} else {output}
+    let heat_in=CP*(std.num.max(i,0.0)*e.intake.air_temp_k+std.num.max(-o,0.0)*exhaust_temp)*dt
+    let heat_out=CP*(std.num.max(-i,0.0)+std.num.max(o,0.0))*t*dt
+    let fresh_fraction=state.fresh/state.mass
+    state.fresh += (std.num.max(i,0.0)-(std.num.max(-i,0.0)+std.num.max(o,0.0))*fresh_fraction)*dt
+    state.mass += (i-o)*dt
+    state.energy += heat_in-heat_out
+    state.fresh=clamp(state.fresh,0.0,state.mass)
+    let final_pressure=(GAMMA-1.0)*state.energy/vol
+    let enth=CP*o*(if o>=0.0 {t} else {exhaust_temp})
+    let jet=if o>=0.0 {std.f64.sqrt(GAMMA*R*t)} else {-std.f64.sqrt(GAMMA*R*exhaust_temp)}
+    Step {state:state,intake_flow:i,exhaust_flow:o,valve_open:clamp(ea/area(e.exhaust_valve.diameter_mm*0.001),0.0,1.0),force_delta:(final_pressure-old_pressure)*area(bore),work:work,pressure:final_pressure,exhaust_enthalpy:enth,exhaust_jet:jet}
+}
+
+test "slider crank respects compression ratio and swept volume" {
+    let b=0.086
+    let s=0.086
+    let c=area(b)*s/9.0
+    assert std.f64.abs(volume(b,s,0.145,c,0.0)-c)<1e-12
+    assert std.f64.abs(volume(b,s,0.145,c,180.0)-(c+area(b)*s))<1e-12
+}
+
+test "flow direction and choking are physically consistent" {
+    let q=mass_flow(200000.0,800.0,100000.0,300.0,0.0001)
+    assert q > 0.0
+    assert std.f64.abs(q-mass_flow(200000.0,800.0,20000.0,300.0,0.0001))<1e-12
+    assert std.f64.abs(q+mass_flow(100000.0,300.0,200000.0,800.0,0.0001))<1e-12
+    assert mass_flow(100000.0,300.0,100000.0,300.0,0.0001)==0.0
+}

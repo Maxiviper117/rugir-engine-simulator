@@ -1,0 +1,171 @@
+namespace rugir
+
+// Fifth-order WENO-Z reconstruction in smooth regions with adaptive
+// nonlinear stencil weights at steep gradients. Reconstruct primitive
+// values, falling back to MC if a face would have negative pressure/density.
+fn weno_value(a:f64,b:f64,c:f64,d:f64,e:f64)->f64 {
+    let z0=(2.0*a-7.0*b+11.0*c)/6.0
+    let z1=(-b+5.0*c+2.0*d)/6.0
+    let z2=(2.0*c+5.0*d-e)/6.0
+    let x0=a-2.0*b+c
+    let y0=a-4.0*b+3.0*c
+    let x1=b-2.0*c+d
+    let y1=b-d
+    let x2=c-2.0*d+e
+    let y2=3.0*c-4.0*d+e
+    let b0=13.0/12.0*x0*x0+0.25*y0*y0
+    let b1=13.0/12.0*x1*x1+0.25*y1*y1
+    let b2=13.0/12.0*x2*x2+0.25*y2*y2
+    let tau=std.f64.abs(b0-b2)
+    let eps=1e-14*std.num.max(1.0,c*c)
+    let q0=tau/(b0+eps)
+    let q1=tau/(b1+eps)
+    let q2=tau/(b2+eps)
+    let w0=0.1*(1.0+q0*q0)
+    let w1=0.6*(1.0+q1*q1)
+    let w2=0.3*(1.0+q2*q2)
+    (w0*z0+w1*z1+w2*z2)/(w0+w1+w2)
+}
+fn weno_face(a:Prim,b:Prim,c:Prim,d:Prim,e:Prim)->Prim {
+    let r=weno_value(a.rho,b.rho,c.rho,d.rho,e.rho)
+    let u=weno_value(a.u,b.u,c.u,d.u,e.u)
+    let p=weno_value(a.p,b.p,c.p,d.p,e.p)
+    if r<=0.0 || p<=0.0 {return face(b,c,d,0.5)}
+    primitive(gas_of(r,u,p))
+}
+fn avg_gas(a:Gas,b:Gas,w:f64)->Gas {
+    Gas {rho:a.rho*w+b.rho*(1.0-w),mom:a.mom*w+b.mom*(1.0-w),energy:a.energy*w+b.energy*(1.0-w)}
+}
+fn waves_rhs(state:Vec<Gas>,mut out:Vec<Gas>,mut fluxes:Vec<Gas>,ratio:f64,weno:bool)->bool {
+    let n=state.len()
+    for i in 0..n {
+        let a=primitive(state[(i+n-1)%n])
+        let b=primitive(state[i])
+        let c=primitive(state[(i+1)%n])
+        let d=primitive(state[(i+2)%n])
+        let left=if weno {weno_face(primitive(state[(i+n-2)%n]),a,b,c,d)} else {face(a,b,c,0.5)}
+        let right=if weno {weno_face(primitive(state[(i+3)%n]),d,c,b,a)} else {face(b,c,d,-0.5)}
+        fluxes[i]=hllc(left,right)
+    }
+    for i in 0..n {
+        let p=primitive(state[i])
+        if (std.f64.abs(p.u)+p.c)*ratio>0.65 {return false}
+        let next=gas_next(state[i],fluxes[(i+n-1)%n],fluxes[i],ratio,1.0)
+        if !gas_valid(next) {return false}
+        out[i]=next
+    }
+    true
+}
+@derive(Copy)
+struct WaveResult {gain:f64,phase_error_deg:f64,relative_mass_error:f64,relative_energy_error:f64,steps:u64,valid:bool}
+fn wave_trial(k:u64,n:u64,requested_cfl:f64,scheme:u64,periods:f64)->WaveResult {
+    let p0=101325.0
+    let r0=1.2
+    let speed=std.f64.sqrt(GAMMA*p0/r0)
+    let amp=10.0
+    let steps=std.f64.ceil(periods*n.to_f64()/k.to_f64()/requested_cfl).to_u64()
+    let ratio=periods*n.to_f64()/k.to_f64()/steps.to_f64()/speed
+    let state:Vec<Gas>=[]
+    let a:Vec<Gas>=Vec.filled(n,gas_of(r0,0.0,p0))
+    let b:Vec<Gas>=Vec.filled(n,gas_of(r0,0.0,p0))
+    let fluxes:Vec<Gas>=Vec.filled(n,gas_of(r0,0.0,p0))
+    let mass=0.0
+    let energy=0.0
+    for i in 0..n {
+        let angle=2.0*PI*k.to_f64()*(i.to_f64()+0.5)/n.to_f64()
+        let pp=amp*std.f64.sin(angle)
+        let g=gas_of(r0+pp/(speed*speed),pp/(r0*speed),p0+pp)
+        state.push(g)
+        mass+=g.rho
+        energy+=g.energy
+    }
+    let valid=true
+    for i in 0..steps {
+        if !waves_rhs(state,mut a,mut fluxes,ratio,scheme==2) {valid=false;break}
+        if scheme==0 {
+            for j in 0..n {state[j]=a[j]}
+        } else {
+            if !waves_rhs(a,mut b,mut fluxes,ratio,scheme==2) {valid=false;break}
+            if scheme==1 {
+                for j in 0..n {state[j]=avg_gas(state[j],b[j],0.5)}
+            } else {
+                for j in 0..n {b[j]=avg_gas(state[j],b[j],0.75)}
+                if !waves_rhs(b,mut a,mut fluxes,ratio,true) {valid=false;break}
+                for j in 0..n {state[j]=avg_gas(state[j],a[j],1.0/3.0)}
+            }
+        }
+    }
+    let sin=0.0
+    let cos=0.0
+    let m=0.0
+    let e=0.0
+    for i in 0..n {
+        let theta=2.0*PI*(k.to_f64()*(i.to_f64()+0.5)/n.to_f64()-periods)
+        let p=primitive(state[i]).p-p0
+        sin+=p*std.f64.sin(theta)*2.0/n.to_f64()/amp
+        cos+=p*std.f64.cos(theta)*2.0/n.to_f64()/amp
+        m+=state[i].rho
+        e+=state[i].energy
+    }
+    WaveResult {gain:std.f64.sqrt(sin*sin+cos*cos),phase_error_deg:std.f64.atan2(cos,sin)*180.0/PI,relative_mass_error:std.f64.abs(m-mass)/mass,relative_energy_error:std.f64.abs(e-energy)/energy,steps:steps,valid:valid}
+}
+fn wave_benchmark()->str {
+    let out="scheme,cells_per_wavelength,cfl,periods,gain,phase_error_deg,relative_mass_error,relative_energy_error,steps,valid\n"
+    for scheme in 0..3 {
+        for cfl in [0.15f64,0.35] {
+            for k in [2u64,4,8,16,32] {
+                let p=4.0
+                let w=wave_trial(k,128,cfl,scheme,p)
+                out.push("$scheme,${128/k},$cfl,$p,${w.gain},${w.phase_error_deg},${w.relative_mass_error},${w.relative_energy_error},${w.steps},${w.valid}\n")
+            }
+        }
+    }
+    out
+}
+test "WENO reconstructs constant and linear face" {
+    assert std.f64.abs(weno_value(3.0,3.0,3.0,3.0,3.0)-3.0)<1e-12
+    assert std.f64.abs(weno_value(1.0,2.0,3.0,4.0,5.0)-3.5)<1e-12
+}
+test "periodic WENO SSPRK3 preserves small wave and conserved mass" {
+    let a=wave_trial(8,128,0.25,2,4.0)
+    assert a.valid
+    assert std.f64.abs(a.gain-1.0)<0.02
+    assert std.f64.abs(a.phase_error_deg)<2.0
+    assert a.relative_mass_error<1e-12
+    assert a.relative_energy_error<1e-12
+}
+priv fn shock_trial()->bool {
+    let n:u64=128
+    let state:Vec<Gas>=[]
+    let a:Vec<Gas>=Vec.filled(n,gas_of(1.0,0.0,100000.0))
+    let b:Vec<Gas>=Vec.filled(n,gas_of(1.0,0.0,100000.0))
+    let f:Vec<Gas>=Vec.filled(n,gas_of(1.0,0.0,100000.0))
+    let mass=0.0
+    let energy=0.0
+    for i in 0..n {
+        // A periodic pair of shock tubes, pressure ratio 10.
+        let g=if i<n/2 {gas_of(1.0,0.0,100000.0)} else {gas_of(0.125,0.0,10000.0)}
+        state.push(g)
+        mass+=g.rho
+        energy+=g.energy
+    }
+    let ratio=0.00035
+    for step in 0..100 {
+        if !waves_rhs(state,mut a,mut f,ratio,true) {return false}
+        if !waves_rhs(a,mut b,mut f,ratio,true) {return false}
+        for j in 0..n {b[j]=avg_gas(state[j],b[j],0.75)}
+        if !waves_rhs(b,mut a,mut f,ratio,true) {return false}
+        for j in 0..n {state[j]=avg_gas(state[j],a[j],1.0/3.0)}
+    }
+    let m=0.0
+    let e=0.0
+    for i in 0..n {
+        if !gas_valid(state[i]) {return false}
+        m+=state[i].rho
+        e+=state[i].energy
+    }
+    std.f64.abs(m-mass)/mass<1e-12 && std.f64.abs(e-energy)/energy<1e-12
+}
+test "WENO SSPRK3 remains positive and conservative on pressure-ratio-ten shock tubes" {
+    assert shock_trial()
+}

@@ -1,0 +1,169 @@
+namespace rugir
+
+const SLOTS: u64 = 4096
+
+@derive(Copy)
+struct Tube {
+    delay: u64,
+    fraction: f64,
+    gain: f64,
+    admittance: f64,
+    speed: f64,
+    cross: f64
+}
+
+fn tube(length: f64, diameter: f64, temp: f64, attenuation: f64, rate: f64, pressure: f64) -> Tube {
+    let speed = std.f64.sqrt(GAMMA*R*temp)
+    let d = length/speed*rate
+    let samples = std.f64.floor(d)
+    let cross=area(diameter)
+    let rho=pressure/(R*temp)
+    Tube { delay:samples.to_u64(), fraction:d-samples, gain:std.f64.exp(-attenuation*length), admittance:cross/(rho*speed), speed:speed, cross:cross }
+}
+
+fn sample_delay(buffer: Vec<f64>, at: u64, index: u64, t: Tube) -> f64 {
+    let first=index*SLOTS+(at+SLOTS-t.delay)%SLOTS
+    let second=index*SLOTS+(at+SLOTS-t.delay-1)%SLOTS
+    t.gain*(buffer[first]*(1.0-t.fraction)+buffer[second]*t.fraction)
+}
+
+fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate)}
+
+// Plane-wave scattering: pressure is continuous at a junction, and the
+// sum of volume velocities is zero. Outgoing pressure = junction - incoming.
+fn junction(weighted: f64, admittance: f64) -> f64 {2.0*weighted/admittance}
+
+struct Acoustics {
+    tubes: Vec<Tube>,
+    forward: Vec<f64>,
+    backward: Vec<f64>,
+    in_f: Vec<f64>,
+    in_b: Vec<f64>,
+    bank_sum: Vec<f64>,
+    bank_adm: Vec<f64>,
+    radiation_lp: Vec<f64>,
+    radiation_dc: Vec<f64>,
+    muffled: Vec<f64>,
+    muffler_coeff: Vec<f64>,
+    reflect_coeff: Vec<f64>,
+    dc_coeff: f64,
+    cursor: u64
+}
+
+fn create_acoustics(e: Engine, rate: f64) -> Acoustics {
+    let n=e.cylinders.len()
+    let m=e.exhaust_banks.len()
+    let tubes: Vec<Tube>=[]
+    let adm:Vec<f64>=Vec.filled(m,0.0)
+    for i in 0..n {
+        let c=e.cylinders[i]
+        let x=e.exhaust_banks[c.bank]
+        let t=tube(c.primary_length_m,c.primary_diameter_m,x.gas_temp_k,x.attenuation_per_m,rate,e.intake.ambient_pa)
+        tubes.push(t)
+        adm[c.bank]+=t.admittance
+    }
+    let mufflers:Vec<f64>=[]
+    let reflections:Vec<f64>=[]
+    for i in 0..m {
+        let b=e.exhaust_banks[i]
+        let t=tube(b.length_m,b.diameter_m,b.gas_temp_k,b.attenuation_per_m,rate,e.intake.ambient_pa)
+        tubes.push(t)
+        adm[i]+=t.admittance
+        mufflers.push(lowpass_coeff(b.muffler_cutoff_hz,rate))
+        // Radiation impedance rises with frequency and pipe radius.
+        reflections.push(lowpass_coeff(t.speed/(PI*b.diameter_m)*0.6,rate))
+    }
+    for i in 0..e.resonators.len() {
+        let r=e.resonators[i]
+        let t=tube(r.length_m,r.diameter_m,r.gas_temp_k,r.attenuation_per_m,rate,e.intake.ambient_pa)
+        tubes.push(t)
+        adm[r.bank]+=t.admittance
+    }
+    let total=tubes.len()
+    Acoustics {tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
+        in_f:Vec.filled(total,0.0),in_b:Vec.filled(total,0.0),bank_sum:Vec.filled(m,0.0),bank_adm:move adm,
+        radiation_lp:Vec.filled(m,0.0),radiation_dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),
+        muffler_coeff:move mufflers,reflect_coeff:move reflections,dc_coeff:lowpass_coeff(45.0,rate),cursor:0}
+}
+
+@derive(Copy)
+struct AcousticSource {exhaust_flow:f64,valve_open:f64}
+
+fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>) -> (f64,f64) {
+    let n=e.cylinders.len()
+    let m=e.exhaust_banks.len()
+    let at=a.cursor
+    for i in 0..a.tubes.len() {
+        let t=a.tubes[i]
+        a.in_f[i]=sample_delay(a.forward,at,i,t)
+        a.in_b[i]=sample_delay(a.backward,at,i,t)
+    }
+    for i in 0..m {
+        let j=n+i
+        a.bank_sum[i]=a.in_b[j]*a.tubes[j].admittance
+    }
+    for i in 0..n {a.bank_sum[e.cylinders[i].bank]+=a.in_f[i]*a.tubes[i].admittance}
+    for i in 0..e.resonators.len() {
+        let j=n+m+i
+        a.bank_sum[e.resonators[i].bank]+=a.in_b[j]*a.tubes[j].admittance
+    }
+    for i in 0..m {a.bank_sum[i]=junction(a.bank_sum[i],a.bank_adm[i])}
+    for i in 0..n {
+        let j=e.cylinders[i].bank
+        let t=a.tubes[i]
+        let s=sources[i]
+        let reflection=0.92-0.75*s.valve_open
+        // Volume-velocity excitation, pressure = Z * U = c * mdot / area.
+        // A bounded acoustic coupling models the transfer from nonlinear
+        // gas blowdown to the small-signal duct model.
+        let drive=0.10*t.speed*s.exhaust_flow/t.cross
+        a.forward[i*SLOTS+at]=drive+reflection*a.in_b[i]
+        a.backward[i*SLOTS+at]=a.bank_sum[j]-a.in_f[i]
+    }
+    // Side branch terminating at a closed end. Its round trip cancels
+    // pressure at odd quarter-wave frequencies, without an arbitrary EQ.
+    for i in 0..e.resonators.len() {
+        let j=n+m+i
+        let r=e.resonators[i]
+        a.forward[j*SLOTS+at]=a.bank_sum[r.bank]-a.in_b[j]
+        a.backward[j*SLOTS+at]=r.closed_reflection*a.in_f[j]
+    }
+    let left=0.0
+    let right=0.0
+    for i in 0..m {
+        let j=n+i
+        let b=e.exhaust_banks[i]
+        let incident=a.in_f[j]
+        a.radiation_lp[i]+=a.reflect_coeff[i]*(incident-a.radiation_lp[i])
+        let reflected=-b.open_reflection*a.radiation_lp[i]
+        a.backward[j*SLOTS+at]=reflected
+        a.forward[j*SLOTS+at]=a.bank_sum[i]-a.in_b[j]
+        let velocity=(incident-reflected)*a.tubes[j].admittance
+        a.radiation_dc[i]+=a.dc_coeff*(velocity-a.radiation_dc[i])
+        let radiated=(velocity-a.radiation_dc[i])*600000.0
+        a.muffled[i]+=a.muffler_coeff[i]*(radiated-a.muffled[i])
+        let pan=b.pan
+        left+=a.muffled[i]*std.f64.sqrt((1.0-pan)*0.5)
+        right+=a.muffled[i]*std.f64.sqrt((1.0+pan)*0.5)
+    }
+    a.cursor=(at+1)%SLOTS
+    (left,right)
+}
+
+test "junction conserves wave power" {
+    let a=12.0
+    let b=-7.0
+    let y1=0.002
+    let y2=0.003
+    let p=junction(a*y1+b*y2,y1+y2)
+    assert std.f64.abs(y1*a*a+y2*b*b-(y1*(p-a)*(p-a)+y2*(p-b)*(p-b)))<1e-12
+}
+
+test "tube delay changes with geometry and temperature" {
+    let a=tube(1.0,0.05,650.0,0.1,96000.0,101325.0)
+    let b=tube(2.0,0.05,650.0,0.1,96000.0,101325.0)
+    let c=tube(1.0,0.05,1000.0,0.1,96000.0,101325.0)
+    assert std.f64.abs((b.delay.to_f64()+b.fraction)-2.0*(a.delay.to_f64()+a.fraction))<1e-9
+    assert c.delay<a.delay
+    assert b.gain<a.gain
+}

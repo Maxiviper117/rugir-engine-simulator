@@ -1,0 +1,45 @@
+# Blood compiler stores and generated caches
+.blood/
+.blood-cache/
+.blood/store*
+.blood/store-main*
+.cache/
+.cache-*/
+
+# Native build products
+/rugir
+/rugir.exe
+/bin/
+/build/
+/dist/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.dSYM/
+*.pdb
+
+# Generated simulation output (no recordings or large traces in source control)
+/results/
+/out/
+*.wav
+*.pcm
+*.f32
+*.npy
+*.telemetry.csv
+*.wav.json
+*.log
+
+# Local tooling
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

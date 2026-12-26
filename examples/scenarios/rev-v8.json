@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "duration_s": 4.5,
+  "warmup_s": 0.7,
+  "sample_rate": 48000,
+  "oversample": 2,
+  "output_gain": 0.35,
+  "intake_gain": 0.25,
+  "mechanical_gain": 0.1,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0,
+      "rpm": 850,
+      "throttle": 0.09,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 0.5,
+      "rpm": 850,
+      "throttle": 0.09,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 0.8,
+      "rpm": 1300,
+      "throttle": 0.7,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 1.8,
+      "rpm": 6000,
+      "throttle": 1,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 2.1,
+      "rpm": 6500,
+      "throttle": 1,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 2.2,
+      "rpm": 6200,
+      "throttle": 0.04,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.6,
+      "rpm": 1000,
+      "throttle": 0.07,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4,
+      "rpm": 850,
+      "throttle": 0.09,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4.5,
+      "rpm": 850,
+      "throttle": 0.09,
+      "fuel_cut": false,
+      "load_nm": 0
+    }
+  ],
+  "rpm_mode": "prescribed",
+  "exhaust_solver": "gasdynamics-weno",
+  "cell_size_m": 0.05
+}

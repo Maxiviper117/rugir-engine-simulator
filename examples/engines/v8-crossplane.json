@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "name": "5.0L cross-plane V8",
+  "bore_mm": 92.2,
+  "stroke_mm": 92.7,
+  "rod_mm": 150.7,
+  "compression_ratio": 11.0,
+  "redline_rpm": 7500.0,
+  "intake_valve": {
+    "open_deg": 340.0,
+    "duration_deg": 245.0,
+    "diameter_mm": 35.0,
+    "max_lift_mm": 10.5,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "exhaust_valve": {
+    "open_deg": 140.0,
+    "duration_deg": 245.0,
+    "diameter_mm": 30.0,
+    "max_lift_mm": 10.0,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "combustion": {
+    "spark_advance_deg": 22.0,
+    "burn_duration_deg": 58.0,
+    "wiebe_shape": 2.0,
+    "efficiency": 0.76,
+    "air_fuel_ratio": 13.4,
+    "fuel_lhv_j_kg": 44000000.0,
+    "wall_temp_k": 440.0,
+    "wall_h_w_m2k": 165.0,
+    "cycle_variation": 0.0,
+    "burn_rpm_exponent": 0.0,
+    "model": "wiebe"
+  },
+  "intake": {
+    "plenum_l": 5.0,
+    "throttle_diameter_mm": 84.0,
+    "idle_area_fraction": 0.005,
+    "air_temp_k": 300.0,
+    "ambient_pa": 101325.0
+  },
+  "exhaust_banks": [
+    {
+      "length_m": 1.65,
+      "diameter_m": 0.064,
+      "gas_temp_k": 820.0,
+      "attenuation_per_m": 0.16,
+      "open_reflection": 0.81,
+      "muffler_cutoff_hz": 4500.0,
+      "backpressure_pa": 2200.0,
+      "pan": -0.62,
+      "collector_volume_l": 0.45,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.18,
+      "radiation_pressure_mix": 0.35,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.064,
+      "outlet_model": "pressure",
+      "pipe_wall_model": "legacy",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "radiation_source": "mass",
+      "jet_model": "legacy"
+    },
+    {
+      "length_m": 1.85,
+      "diameter_m": 0.064,
+      "gas_temp_k": 820.0,
+      "attenuation_per_m": 0.16,
+      "open_reflection": 0.81,
+      "muffler_cutoff_hz": 4500.0,
+      "backpressure_pa": 2200.0,
+      "pan": 0.62,
+      "collector_volume_l": 0.45,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.18,
+      "radiation_pressure_mix": 0.35,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.064,
+      "outlet_model": "pressure",
+      "pipe_wall_model": "legacy",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "radiation_source": "mass",
+      "jet_model": "legacy"
+    }
+  ],
+  "cylinders": [
+    {
+      "id": 1,
+      "bank": 0,
+      "fire_deg": 0.0,
+      "primary_length_m": 0.505,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 5,
+      "bank": 1,
+      "fire_deg": 90.0,
+      "primary_length_m": 0.505,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 4,
+      "bank": 0,
+      "fire_deg": 180.0,
+      "primary_length_m": 0.47,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 2,
+      "bank": 0,
+      "fire_deg": 270.0,
+      "primary_length_m": 0.54,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 6,
+      "bank": 1,
+      "fire_deg": 360.0,
+      "primary_length_m": 0.54,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 3,
+      "bank": 0,
+      "fire_deg": 450.0,
+      "primary_length_m": 0.575,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 7,
+      "bank": 1,
+      "fire_deg": 540.0,
+      "primary_length_m": 0.575,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    },
+    {
+      "id": 8,
+      "bank": 1,
+      "fire_deg": 630.0,
+      "primary_length_m": 0.47,
+      "primary_diameter_m": 0.043,
+      "fuel_trim": 1.0,
+      "primary_end_diameter_m": 0.043
+    }
+  ],
+  "turbo": {
+    "enabled": false,
+    "count": 2,
+    "inertia_kg_m2": 2.5e-05,
+    "compressor_radius_m": 0.035,
+    "compressor_efficiency": 0.72,
+    "turbine_efficiency": 0.72,
+    "turbine_throat_m2": 0.0003,
+    "wastegate_area_m2": 0.0006,
+    "max_shaft_rpm": 140000.0,
+    "max_boost_pa": 100000.0,
+    "drag_w_at_max": 100.0,
+    "blade_count": 10,
+    "whistle_gain": 0.55
+  },
+  "crankshaft": {
+    "inertia_kg_m2": 0.22,
+    "friction_nm": 15.0,
+    "viscous_nm_per_rad_s": 0.09,
+    "limiter_hysteresis_rpm": 200.0
+  },
+  "resonators": [],
+  "mechanical": {
+    "model": "legacy",
+    "valve_mass_kg": 0.045,
+    "lash_mm": 0.16,
+    "restitution": 0.1,
+    "mic_distance_m": 0.65,
+    "modes": []
+  }
+}

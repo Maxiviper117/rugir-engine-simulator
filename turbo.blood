@@ -1,0 +1,72 @@
+namespace rugir
+
+@derive(Copy)
+struct TurboState {
+    energy:f64,
+    shaft_rpm:f64,
+    boost:f64,
+    backpressure:f64,
+    compressor_power:f64,
+    turbine_power:f64,
+    wastegate:f64,
+    phase:f64
+}
+
+fn initial_turbo(t:Turbo)->TurboState {
+    let rpm=if t.enabled {6000.0} else {0.0}
+    let omega=rpm*2.0*PI/60.0
+    TurboState {energy:0.5*t.inertia_kg_m2*omega*omega,shaft_rpm:rpm,boost:0.0,backpressure:0.0,compressor_power:0.0,turbine_power:0.0,wastegate:0.0,phase:0.0}
+}
+
+// Aggregate identical turbochargers, with shaft energy integrated per unit.
+// This is a mean-flow similarity model, not a measured compressor map.
+fn turbo_step(t:Turbo,prev:TurboState,mdot_ex:f64,mdot_in:f64,throttle:f64,ambient:f64,temp:f64,dt:f64)->TurboState {
+    if !t.enabled {return prev}
+    let unit=t.count.to_f64()
+    let q=std.num.max(mdot_ex,0.0)/unit
+    let omega=prev.shaft_rpm*2.0*PI/60.0
+    let speed_fraction=prev.shaft_rpm/t.max_shaft_rpm
+    let gate=clamp(std.num.max((speed_fraction-0.88)*12.0,(prev.boost-t.max_boost_pa*0.92)/std.num.max(t.max_boost_pa*0.08,1000.0)),0.0,1.0)
+    let throat=t.turbine_throat_m2+t.wastegate_area_m2*gate
+    let rho=ambient/(R*temp)
+    let dp=clamp(q*q/(2.0*rho*throat*throat),0.0,200000.0)
+    let turbine_ratio=ambient/(ambient+dp)
+    let turbine=q*(t.turbine_throat_m2/throat)*CP*temp*(1.0-std.f64.pow(turbine_ratio,(GAMMA-1.0)/GAMMA))*t.turbine_efficiency
+    let head=0.60*omega*omega*t.compressor_radius_m*t.compressor_radius_m
+    // Compressor bypass vents charge when throttle closes; shaft speed
+    // continues to follow its inertia instead of jumping with RPM.
+    let bypass=clamp((0.18-throttle)/0.18,0.0,1.0)
+    let requested_boost=ambient*(std.f64.pow(1.0+head*t.compressor_efficiency/(CP*300.0),GAMMA/(GAMMA-1.0))-1.0)
+    let boost=std.num.min(requested_boost*(1.0-bypass),t.max_boost_pa)
+    let compressor=(std.num.max(mdot_in,0.0)/unit+0.012*bypass*speed_fraction)*head
+    let drag=t.drag_w_at_max*speed_fraction*speed_fraction
+    let max_omega=t.max_shaft_rpm*2.0*PI/60.0
+    let kinetic=clamp(prev.energy+(turbine-compressor-drag)*dt,0.0,0.5*t.inertia_kg_m2*max_omega*max_omega)
+    let rpm=std.f64.sqrt(2.0*kinetic/t.inertia_kg_m2)*60.0/(2.0*PI)
+    TurboState {energy:kinetic,shaft_rpm:rpm,boost:boost,backpressure:dp,compressor_power:compressor,turbine_power:turbine,wastegate:gate,phase:prev.phase}
+}
+
+fn turbo_audio(t:Turbo,mut state:TurboState,rate:f64)->f64 {
+    if !t.enabled {return 0.0}
+    let frequency=state.shaft_rpm/60.0*t.blade_count.to_f64()
+    state.phase+=frequency/rate
+    state.phase-=std.f64.floor(state.phase)
+    // Fade above the audio band before decimation, never alias blade pass.
+    let band=clamp((20000.0-frequency)/4000.0,0.0,1.0)
+    let amplitude=std.f64.sqrt(std.num.max(state.compressor_power,0.0))*t.whistle_gain*band
+    amplitude*std.f64.sin(2.0*PI*state.phase)
+}
+
+test "turbo stays energy bounded and responds to throttle over time" {
+    let t=Turbo {enabled:true,count:2,inertia_kg_m2:0.000025,compressor_radius_m:0.035,compressor_efficiency:0.72,turbine_efficiency:0.72,
+        turbine_throat_m2:0.0003,wastegate_area_m2:0.0006,max_shaft_rpm:140000.0,max_boost_pa:100000.0,drag_w_at_max:100.0,blade_count:10,whistle_gain:0.2}
+    let initial=initial_turbo(t)
+    let st=initial
+    for i in 0..1000 {st=turbo_step(t,st,0.15,0.1,1.0,101325.0,850.0,0.001)}
+    assert st.shaft_rpm>initial.shaft_rpm
+    assert st.shaft_rpm<=t.max_shaft_rpm
+    assert st.boost>0.0 && st.boost<=t.max_boost_pa
+    let off=turbo_step(t,st,0.02,0.01,0.0,101325.0,850.0,0.001)
+    assert off.boost==0.0
+    assert off.shaft_rpm>0.0
+}

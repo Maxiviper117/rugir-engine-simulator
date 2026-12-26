@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Engine Lab render scenario v1",
+  "type": "object",
+  "description": "",
+  "required": [
+    "schema_version",
+    "rpm_mode",
+    "exhaust_solver",
+    "cell_size_m",
+    "duration_s",
+    "warmup_s",
+    "sample_rate",
+    "oversample",
+    "output_gain",
+    "intake_gain",
+    "mechanical_gain",
+    "seed",
+    "timeline"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "rpm_mode": {
+      "enum": [
+        "prescribed",
+        "dynamic"
+      ],
+      "description": "Prescribed externally controlled RPM or torque-integrated crankshaft. Dynamic mode uses first RPM as initial speed."
+    },
+    "exhaust_solver": {
+      "enum": [
+        "waveguide",
+        "gasdynamics",
+        "gasdynamics-rk2",
+        "gasdynamics-weno"
+      ],
+      "description": "Linear waveguide or coupled nonlinear conservative finite-volume HLLC ducts"
+    },
+    "cell_size_m": {
+      "type": "number",
+      "minimum": 0.005,
+      "maximum": 0.12,
+      "description": "Target finite-volume cell size in metres; resolution and timestep checked by CFL"
+    },
+    "duration_s": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 60,
+      "description": "Output duration"
+    },
+    "warmup_s": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 5,
+      "description": "Initial state settling time not written to audio"
+    },
+    "sample_rate": {
+      "enum": [
+        44100,
+        48000
+      ]
+    },
+    "oversample": {
+      "enum": [
+        2,
+        4,
+        8,
+        16
+      ],
+      "description": "Solver rate multiplier; 4 recommended for extreme RPM"
+    },
+    "output_gain": {
+      "type": "number",
+      "minimum": 0.001,
+      "maximum": 10,
+      "description": "Fixed gain for entire session; no automatic per-file normalization"
+    },
+    "intake_gain": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Intake stem contribution"
+    },
+    "mechanical_gain": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Mechanical stem contribution"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646,
+      "description": "Deterministic turbulence seed"
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "",
+        "required": [
+          "time_s",
+          "rpm",
+          "throttle",
+          "fuel_cut",
+          "load_nm"
+        ],
+        "properties": {
+          "time_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60,
+            "description": "Strictly increasing time; endpoints match duration"
+          },
+          "rpm": {
+            "type": "number",
+            "minimum": 300,
+            "maximum": 20000,
+            "description": "Externally prescribed crank speed, bounded by engine redline"
+          },
+          "throttle": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Commanded throttle fraction"
+          },
+          "fuel_cut": {
+            "type": "boolean",
+            "description": "Disable heat release at subsequent ignition events"
+          },
+          "load_nm": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "Opposing shaft torque in dynamic mode"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 2048,
+      "description": "Linear interpolation of RPM and throttle; fuel-cut is piecewise constant"
+    }
+  },
+  "additionalProperties": false
+}

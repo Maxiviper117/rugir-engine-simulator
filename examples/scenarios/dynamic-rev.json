@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "duration_s": 5.0,
+  "warmup_s": 1.0,
+  "sample_rate": 48000,
+  "oversample": 2,
+  "output_gain": 1.0,
+  "intake_gain": 0.25,
+  "mechanical_gain": 0.1,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0.0,
+      "rpm": 1500.0,
+      "throttle": 0.16,
+      "fuel_cut": false,
+      "load_nm": 20.0
+    },
+    {
+      "time_s": 0.5,
+      "rpm": 1500.0,
+      "throttle": 0.16,
+      "fuel_cut": false,
+      "load_nm": 20.0
+    },
+    {
+      "time_s": 1.0,
+      "rpm": 1500.0,
+      "throttle": 0.9,
+      "fuel_cut": false,
+      "load_nm": 25.0
+    },
+    {
+      "time_s": 2.0,
+      "rpm": 1500.0,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 70.0
+    },
+    {
+      "time_s": 3.0,
+      "rpm": 1500.0,
+      "throttle": 0.8,
+      "fuel_cut": false,
+      "load_nm": 120.0
+    },
+    {
+      "time_s": 3.6,
+      "rpm": 1500.0,
+      "throttle": 0.15,
+      "fuel_cut": false,
+      "load_nm": 50.0
+    },
+    {
+      "time_s": 5.0,
+      "rpm": 1500.0,
+      "throttle": 0.15,
+      "fuel_cut": false,
+      "load_nm": 20.0
+    }
+  ],
+  "rpm_mode": "dynamic",
+  "exhaust_solver": "waveguide",
+  "cell_size_m": 0.05
+}

@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "duration_s": 9.0,
+  "warmup_s": 1.0,
+  "sample_rate": 48000,
+  "oversample": 2,
+  "output_gain": 0.8,
+  "intake_gain": 0.25,
+  "mechanical_gain": 0.1,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0.0,
+      "rpm": 850.0,
+      "throttle": 0.04,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 1.0,
+      "rpm": 850.0,
+      "throttle": 0.04,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 1.3,
+      "rpm": 1700.0,
+      "throttle": 0.8,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 2.2,
+      "rpm": 4000.0,
+      "throttle": 0.98,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 2.8,
+      "rpm": 6400.0,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 3.1,
+      "rpm": 6800.0,
+      "throttle": 0.96,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 3.3,
+      "rpm": 5500.0,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 4.0,
+      "rpm": 1600.0,
+      "throttle": 0.03,
+      "fuel_cut": true,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 4.8,
+      "rpm": 850.0,
+      "throttle": 0.04,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 5.5,
+      "rpm": 850.0,
+      "throttle": 0.04,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 5.8,
+      "rpm": 2100.0,
+      "throttle": 0.9,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 6.7,
+      "rpm": 5600.0,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 7.0,
+      "rpm": 6200.0,
+      "throttle": 0.95,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 7.3,
+      "rpm": 2800.0,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 8.4,
+      "rpm": 850.0,
+      "throttle": 0.04,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    },
+    {
+      "time_s": 9.0,
+      "rpm": 850.0,
+      "throttle": 0.04,
+      "fuel_cut": false,
+      "load_nm": 0.0
+    }
+  ],
+  "rpm_mode": "prescribed",
+  "exhaust_solver": "waveguide",
+  "cell_size_m": 0.05
+}

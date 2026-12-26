@@ -1,0 +1,314 @@
+namespace rugir
+
+// Quasi-one-dimensional Euler equations with area-dependent conserved
+// flux. For a static constant pressure gas, p*dA/dx exactly cancels the
+// pressure flux differences: no fictitious pressure wave at a taper.
+fn tube_area(t:GasTube,i:u64)->f64 {
+    t.cross+(t.end_cross-t.cross)*i.to_f64()/t.cells.to_f64()
+}
+fn area_next(g:Gas,l:Gas,r:Gas,al:f64,ar:f64,dt_dx:f64,drag:f64)->Gas {
+    let vol=(al+ar)*0.5
+    let p=primitive(g).p
+    Gas {rho:g.rho+(l.rho*al-r.rho*ar)*dt_dx/vol,
+        mom:(g.mom+(l.mom*al-r.mom*ar+p*(ar-al))*dt_dx/vol)*drag,
+        energy:g.energy+(l.energy*al-r.energy*ar)*dt_dx/vol}
+}
+fn stage_face(net:GasNetwork,t:GasTube,i:u64,weno:bool)->Gas {
+    let end=t.start+t.cells-1
+    let p=net.stage_prim[i]
+    let q=net.stage_prim[i+1]
+    let left=if i==t.start {p} else {
+        let a=net.stage_prim[i-1]
+        if weno && i>=t.start+2 && i+2<=end {
+            weno_face(net.stage_prim[i-2],a,p,q,net.stage_prim[i+2])
+        } else {face(a,p,q,0.5)}
+    }
+    let right=if i+1==end {q} else {
+        let b=net.stage_prim[i+2]
+        if weno && i+3<=end && i>=t.start+1 {
+            weno_face(net.stage_prim[i+3],b,q,p,net.stage_prim[i-1])
+        } else {face(p,q,b,-0.5)}
+    }
+    hllc(left,right)
+}
+// Sutherland dynamic viscosity and Darcy-Weisbach wall stress. A
+// developing turbulent pipe is approximated by Haaland friction and
+// Gnielinski heat transfer, smoothly blended from laminar Nu=3.66.
+@derive(Copy)
+struct WallRate {momentum:f64,energy:f64,reynolds:f64}
+priv fn wall_rate(g:Gas,diameter:f64,roughness:f64,wall_temp:f64,heat_scale:f64)->WallRate {
+    wall_rate_p(primitive(g),diameter,roughness,wall_temp,heat_scale)
+}
+fn wall_rate_p(p:Prim,diameter:f64,roughness:f64,wall_temp:f64,heat_scale:f64)->WallRate {
+    let temp=p.p/(R*p.rho)
+    let mu=1.716e-5*std.f64.pow(temp/273.15,1.5)*(273.15+110.4)/(temp+110.4)
+    let speed=std.f64.abs(p.u)
+    let re=p.rho*speed*diameter/mu
+    let laminar=64.0/std.num.max(re,1e-7)
+    // log10(x)=ln(x)/ln(10)
+    let den=-1.8*std.f64.ln(std.f64.pow(roughness/(3.7*diameter),1.11)+6.9/std.num.max(re,2300.0))/std.f64.ln(10.0)
+    let turbulent=1.0/(den*den)
+    let blend=clamp((re-2300.0)/1700.0,0.0,1.0)
+    let f=laminar*(1.0-blend)+turbulent*blend
+    let pr=0.71
+    let conductivity=mu*CP/pr
+    let nu_t=(turbulent/8.0)*(std.num.max(re,2300.0)-1000.0)*pr/(1.0+12.7*std.f64.sqrt(turbulent/8.0)*(std.f64.pow(pr,2.0/3.0)-1.0))
+    let nu=3.66*(1.0-blend)+std.num.max(3.66,nu_t)*blend
+    let h=nu*conductivity/diameter*heat_scale
+    WallRate {momentum:-0.5*f*p.rho*p.u*speed/diameter,energy:-h*4.0/diameter*(temp-wall_temp),reynolds:re}
+}
+fn advance_stage_tube(mut net:GasNetwork,id:u64,left:Gas,right:Gas,dt:f64,weno:bool)->bool {
+    let t=net.tubes[id]
+    let last=t.start+t.cells-1
+    let prev=left
+    let inv=dt/t.dx
+    let change=0.0
+    let energy_change=0.0
+    let wall_energy=0.0
+    for i in t.start..=last {
+        let g=net.stage[i]
+        let p=net.stage_prim[i]
+        let f=if i==last {right} else {stage_face(net,t,i,weno)}
+        let cfl=(std.f64.abs(p.u)+p.c)*inv
+        net.max_cfl=std.num.max(net.max_cfl,cfl)
+        if cfl>0.65 {return false}
+        let al=tube_area(t,i-t.start)
+        let ar=tube_area(t,i-t.start+1)
+        let v=(al+ar)*0.5*t.dx
+        let next=area_next(g,prev,f,al,ar,inv,if t.physical_wall {1.0} else {t.drag})
+        if t.physical_wall {
+            let d=std.f64.sqrt((al+ar)*2.0/PI)
+            let wall=wall_rate_p(p,d,t.roughness,t.wall_temp,t.heat_scale)
+            next.mom+=wall.momentum*dt
+            next.energy+=wall.energy*dt
+            wall_energy+=wall.energy*dt*v
+        }
+        if !gas_valid(next) {return false}
+        change+=(next.rho-g.rho)*v
+        energy_change+=(next.energy-g.energy)*v
+        net.cells[i]=next
+        net.max_pipe_pressure=std.num.max(net.max_pipe_pressure,p.p)
+        prev=f
+    }
+    let err=std.f64.abs(change-(left.rho*t.cross-right.rho*t.end_cross)*dt)
+    net.max_mass_error=std.num.max(net.max_mass_error,err)
+    net.wall_energy_stage+=wall_energy
+    let energy_err=std.f64.abs(energy_change-(left.energy*t.cross-right.energy*t.end_cross)*dt-wall_energy)
+    net.max_energy_error=std.num.max(net.max_energy_error,energy_err)
+    if energy_err>1e-7 {return false}
+    true
+}
+// One conservative Euler transport stage over all tubes and collectors.
+// Cell and collector stages remain frozen until their shared face fluxes
+// have been evaluated. The external cylinder source is constant over dt;
+// its own first-order splitting is not described as third-order coupled.
+fn network_stage(e:Engine,mut net:GasNetwork,sources:Vec<GasSource>,dt:f64,backpressure:f64,weight:f64,weno:bool)->bool {
+    let n=e.cylinders.len()
+    let m=e.exhaust_banks.len()
+    net.wall_energy_stage=0.0
+    for i in 0..net.cells.len() {net.stage[i]=net.cells[i];net.stage_prim[i]=primitive(net.cells[i])}
+    for i in 0..m {net.mass_flux[i]=0.0;net.energy_flux[i]=0.0}
+    for i in 0..n {
+        let t=net.tubes[i]
+        let src=sources[i]
+        let first=net.stage_prim[t.start]
+        let md=src.mass_flow/t.cross
+        let left=Gas {rho:md,mom:first.p+md*src.jet*0.55,energy:src.enthalpy/t.cross}
+        let bank=e.cylinders[i].bank
+        let right=hllc(net.stage_prim[t.start+t.cells-1],primitive(net.collector[bank]))
+        net.mass_flux[bank]+=right.rho*t.end_cross
+        net.energy_flux[bank]+=right.energy*t.end_cross
+        if !advance_stage_tube(mut net,i,left,right,dt,weno) {return false}
+    }
+    for i in 0..e.resonators.len() {
+        let r=e.resonators[i]
+        let j=n+m+i
+        let t=net.tubes[j]
+        let left=hllc(primitive(net.collector[r.bank]),net.stage_prim[t.start])
+        let end=net.stage_prim[t.start+t.cells-1]
+        let ghost=primitive(gas_of(end.rho,-end.u*r.closed_reflection,end.p))
+        let right=Gas {rho:0.0,mom:hllc(end,ghost).mom,energy:0.0}
+        net.mass_flux[r.bank]-=left.rho*t.cross
+        net.energy_flux[r.bank]-=left.energy*t.cross
+        if !advance_stage_tube(mut net,j,left,right,dt,weno) {return false}
+    }
+    for i in 0..m {
+        let j=n+i
+        let t=net.tubes[j]
+        let b=e.exhaust_banks[i]
+        let left=hllc(primitive(net.collector[i]),net.stage_prim[t.start])
+        let end=net.stage_prim[t.start+t.cells-1]
+        let ambient=e.intake.ambient_pa+b.backpressure_pa+backpressure
+        let right=gas_outlet(end,ambient+net.outlet_pressure[i])
+        net.outflow[i]+=weight*right.rho*t.end_cross
+        let boundary_p=ambient+net.outlet_pressure[i]
+        // Estimate the gas density on the outflow characteristic; reverse
+        // flow draws from the exterior reservoir. Signed volume flux is
+        // integrated using the very same RK weights as mass flux.
+        let rho_out=if right.rho>=0.0 {end.rho*std.f64.pow(boundary_p/end.p,1.0/GAMMA)} else {boundary_p/(R*e.intake.air_temp_k)}
+        net.outvolume[i]+=weight*right.rho*t.end_cross/rho_out
+        net.mass_flux[i]-=left.rho*t.cross
+        net.energy_flux[i]-=left.energy*t.cross
+        if !advance_stage_tube(mut net,j,left,right,dt,weno) {return false}
+    }
+    for i in 0..m {
+        let v=e.exhaust_banks[i].collector_volume_l*0.001
+        let c=net.collector[i]
+        let updated=Gas {rho:c.rho+net.mass_flux[i]*dt/v,mom:0.0,energy:c.energy+net.energy_flux[i]*dt/v}
+        if !gas_valid(updated) {return false}
+        net.collector[i]=updated
+    }
+    net.wall_energy_total+=weight*net.wall_energy_stage
+    true
+}
+fn blend_stage(mut net:GasNetwork,w:f64)->bool {
+    for i in 0..net.cells.len() {
+        net.cells[i]=avg_gas(net.old_cells[i],net.cells[i],w)
+        if !gas_valid(net.cells[i]) {return false}
+    }
+    for i in 0..net.collector.len() {
+        net.collector[i]=avg_gas(net.old_collectors[i],net.collector[i],w)
+        if !gas_valid(net.collector[i]) {return false}
+    }
+    true
+}
+fn network_mass(e:Engine,net:GasNetwork)->f64 {
+    let mass=0.0
+    for j in 0..net.tubes.len() {
+        let t=net.tubes[j]
+        for i in 0..t.cells {mass+=net.cells[t.start+i].rho*(tube_area(t,i)+tube_area(t,i+1))*0.5*t.dx}
+    }
+    for i in 0..net.collector.len() {mass+=net.collector[i].rho*e.exhaust_banks[i].collector_volume_l*0.001}
+    mass
+}
+fn gas_network_higher(e:Engine,mut net:GasNetwork,sources:Vec<GasSource>,dt:f64,backpressure:f64,weno:bool)->Option<(f64,f64)> {
+    let n=e.cylinders.len()
+    let m=e.exhaust_banks.len()
+    let before=network_mass(e,net)
+    for i in 0..net.cells.len() {net.old_cells[i]=net.cells[i]}
+    for i in 0..m {
+        net.old_collectors[i]=net.collector[i]
+        net.outflow[i]=0.0
+        net.outvolume[i]=0.0
+        net.header_pressure[i]=0.0
+        let b=e.exhaust_banks[i]
+        let t=net.tubes[n+i]
+        let end=primitive(net.cells[t.start+t.cells-1])
+        let ambient=e.intake.ambient_pa+b.backpressure_pa+backpressure
+        if b.outlet_model=="radiation" {
+            // Plane-wave outgoing characteristic, mean flow removed.
+            // R(s)=-1/(1+2 tau s), tau=0.6133 radius/c, yielding
+            // the low-frequency unflanged effective end correction.
+            net.outlet_mean_velocity[i]+=lowpass_coeff(15.0,1.0/dt)*(end.u-net.outlet_mean_velocity[i])
+            let incident=0.5*(end.p-ambient+end.rho*end.c*(end.u-net.outlet_mean_velocity[i]))
+            let tau=0.6133*b.outlet_diameter_m*0.5/end.c
+            let coeff=1.0-std.f64.exp(-dt/(2.0*tau))
+            let old=net.outlet_memory[i]
+            net.outlet_memory[i]+=coeff*(incident-old)
+            // Exact held-input interval average of high-passed component.
+            let load=(incident-old)*2.0*tau*coeff/dt
+            net.outlet_pressure[i]=clamp(load,-0.5*ambient,0.5*ambient)
+        } else {net.outlet_pressure[i]=0.0}
+    }
+    let stage_weight=if weno {1.0/6.0} else {0.5}
+    if !network_stage(e,mut net,sources,dt,backpressure,stage_weight,weno) {return .None}
+    if !network_stage(e,mut net,sources,dt,backpressure,stage_weight,weno) {return .None}
+    if weno {
+        if !blend_stage(mut net,0.75) {return .None}
+        if !network_stage(e,mut net,sources,dt,backpressure,2.0/3.0,true) {return .None}
+        if !blend_stage(mut net,1.0/3.0) {return .None}
+    } else {
+        if !blend_stage(mut net,0.5) {return .None}
+    }
+    let inlet=0.0
+    let outlet=0.0
+    for i in 0..n {inlet+=sources[i].mass_flow}
+    for i in 0..m {outlet+=net.outflow[i]}
+    let err=std.f64.abs(network_mass(e,net)-before-dt*(inlet-outlet))
+    net.max_mass_error=std.num.max(net.max_mass_error,err)
+    if err>1e-12 {return .None}
+    // Sound is sampled once per accepted outer step, never once per RK stage.
+    for i in 0..n {
+        let t=net.tubes[i]
+        net.header_pressure[e.cylinders[i].bank]+=primitive(net.cells[t.start]).p-e.intake.ambient_pa
+    }
+    let stereo_l=0.0
+    let stereo_r=0.0
+    let mode_index:u64=0
+    let rate=1.0/dt
+    for i in 0..m {
+        let b=e.exhaust_banks[i]
+        let t=net.tubes[n+i]
+        let end=primitive(net.cells[t.start+t.cells-1])
+        let ambient=e.intake.ambient_pa+b.backpressure_pa+backpressure
+        let out=if b.radiation_source=="volume" {
+            // Acoustic monopole p = rho_ambient dQ/dt / (4 pi r).
+            e.intake.ambient_pa/(R*e.intake.air_temp_k)*net.outvolume[i]
+        } else {net.outflow[i]}
+        let derivative=(out-net.last_outflow[i])*rate/(4.0*PI*b.microphone_distance_m)
+        net.last_outflow[i]=out
+        let pressure=end.p-ambient
+        net.dc[i]+=lowpass_coeff(30.0,rate)*(pressure-net.dc[i])
+        let near=(pressure-net.dc[i])*b.radiation_pressure_mix*0.05/b.microphone_distance_m
+        net.rng=(net.rng*48271)%2147483647
+        let random=net.rng.to_f64()/1073741823.5-1.0
+        net.noise_lp[i]+=lowpass_coeff(2200.0,rate)*(random-net.noise_lp[i])
+        let noise=if b.jet_model=="strouhal" {
+            let velocity=std.f64.abs(net.outvolume[i]/t.end_cross)
+            let mach=clamp(velocity/end.c,0.0,1.0)
+            // Broad-band subsonic jet source: characteristic peak scales
+            // with St*U/D, and amplitude vanishes approximately as U^4.
+            // Absolute radiation efficiency remains a calibration parameter.
+            let f=clamp(0.2*velocity/b.outlet_diameter_m,35.0,12000.0)
+            net.jet_lo[i]+=lowpass_coeff(f/3.0,rate)*(random-net.jet_lo[i])
+            net.jet_hi[i]+=lowpass_coeff(std.num.min(16000.0,f*3.0),rate)*(random-net.jet_hi[i])
+            let q=0.5*end.rho*velocity*velocity
+            (net.jet_hi[i]-net.jet_lo[i])*q*mach*mach*b.jet_noise_gain*b.outlet_diameter_m/(2.0*b.microphone_distance_m)
+        } else {(random-net.noise_lp[i])*0.5*end.rho*end.u*std.f64.abs(end.u)*b.jet_noise_gain*0.012}
+        net.muffled[i]+=lowpass_coeff(b.muffler_cutoff_hz,rate)*(derivative+near+noise-net.muffled[i])
+        let header=0.0
+        for k in 0..b.header_modes.len() {
+            header+=header_step(mut net.header_modes[mode_index],net.header_pressure[i]/net.header_count[i].to_f64())/b.microphone_distance_m
+            mode_index+=1
+        }
+        let local=net.header_pressure[i]/net.header_count[i].to_f64()
+        let pressure_rate=(local-net.header_prev[i])*rate
+        net.header_prev[i]=local
+        net.header_transient[i]+=lowpass_coeff(11000.0,rate)*(pressure_rate*0.0001-net.header_transient[i])
+        let combined=net.muffled[i]+header+b.header_transient_gain*net.header_transient[i]/b.microphone_distance_m
+        stereo_l+=combined*std.f64.sqrt((1.0-b.pan)*0.5)
+        stereo_r+=combined*std.f64.sqrt((1.0+b.pan)*0.5)
+    }
+    .Some((stereo_l,stereo_r))
+}
+test "variable-area static pressure remains in exact equilibrium" {
+    let g=gas_of(1.2,0.0,101325.0)
+    let f=flux(primitive(g))
+    let h=area_next(g,f,f,0.001,0.004,0.0001,1.0)
+    assert std.f64.abs(h.rho-g.rho)<1e-12
+    assert std.f64.abs(h.mom)<1e-10
+    assert std.f64.abs(h.energy-g.energy)<1e-9
+}
+test "variable-area flux conserves integrated mass and energy" {
+    let a=gas_of(1.2,12.0,110000.0)
+    let b=gas_of(1.1,20.0,100000.0)
+    let l=flux(primitive(a))
+    let r=flux(primitive(b))
+    let q=hllc(primitive(a),primitive(b))
+    let al=0.001
+    let am=0.002
+    let ar=0.003
+    let x=area_next(a,l,q,al,am,0.0001,1.0)
+    let y=area_next(b,q,r,am,ar,0.0001,1.0)
+    assert std.f64.abs((x.rho-a.rho)*(al+am)*0.5+(y.rho-b.rho)*(am+ar)*0.5-(l.rho*al-r.rho*ar)*0.0001)<1e-12
+    assert std.f64.abs((x.energy-a.energy)*(al+am)*0.5+(y.energy-b.energy)*(am+ar)*0.5-(l.energy*al-r.energy*ar)*0.0001)<1e-8
+}
+
+ test "wall model cools hot gas and slows flow in either direction" {
+    let a=wall_rate(reservoir(101325.0,800.0),0.04,0.000015,500.0,1.0)
+    let b=wall_rate(gas_of(0.8,100.0,180000.0),0.04,0.000015,500.0,1.0)
+    let c=wall_rate(gas_of(0.8,-100.0,180000.0),0.04,0.000015,500.0,1.0)
+    assert a.momentum==0.0 && a.energy<0.0
+    assert b.momentum<0.0 && c.momentum>0.0 && b.energy<0.0
+    assert std.f64.abs(b.momentum+c.momentum)<1e-10
+}
