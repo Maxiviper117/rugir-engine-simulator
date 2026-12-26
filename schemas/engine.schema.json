@@ -685,7 +685,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "Flow-dependent turbulent radiation coupling"
+            "description": "Outlet turbulence coupling and, in strouhal-blowdown, valve dipole coupling"
           },
           "radiation_pressure_mix": {
             "type": "number",
@@ -702,7 +702,8 @@
           "jet_model": {
             "enum": [
               "legacy",
-              "strouhal"
+              "strouhal",
+              "strouhal-blowdown"
             ]
           },
           "pipe_wall_model": {

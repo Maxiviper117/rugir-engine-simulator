@@ -78,6 +78,7 @@ struct Step {
     state: State,
     intake_flow: f64,
     exhaust_flow: f64,
+    exhaust_upstream_pa: f64,
     valve_open: f64,
     force_delta: f64,
     work: f64,
@@ -171,7 +172,7 @@ fn thermodynamic_step(e: Engine, c: Cylinder, st: State, angle: f64, delta_deg: 
     let final_pressure=(GAMMA-1.0)*state.energy/vol
     let enth=CP*o*(if o>=0.0 {t} else {exhaust_temp})
     let jet=if o>=0.0 {std.f64.sqrt(GAMMA*R*t)} else {-std.f64.sqrt(GAMMA*R*exhaust_temp)}
-    Step {state:state,intake_flow:i,exhaust_flow:o,valve_open:clamp(ea/area(e.exhaust_valve.diameter_mm*0.001),0.0,1.0),force_delta:(final_pressure-old_pressure)*area(bore),work:work,pressure:final_pressure,exhaust_enthalpy:enth,exhaust_jet:jet}
+    Step {state:state,intake_flow:i,exhaust_flow:o,exhaust_upstream_pa:pressure,valve_open:clamp(ea/area(e.exhaust_valve.diameter_mm*0.001),0.0,1.0),force_delta:(final_pressure-old_pressure)*area(bore),work:work,pressure:final_pressure,exhaust_enthalpy:enth,exhaust_jet:jet}
 }
 
 test "slider crank respects compression ratio and swept volume" {

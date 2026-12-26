@@ -44,3 +44,22 @@ The 4.5-second V8 rev case (850–6500 RPM, 489 combustion events) compared base
 - Chiatti & Chiavola, [Prediction of Small Engine Noise Radiation by the Multi-Code Approach](https://doi.org/10.4271/2001-01-1838).
 - Knutsson & Bodén, [IC-Engine Intake Acoustic Source Data from Non-Linear Simulations](https://doi.org/10.4271/2007-01-2209).
 - Ciric & Milivojčević, [Sounds of Vehicle Internal Combustion Engines](https://doi.org/10.5281/zenodo.18777405) — CC BY 4.0 research dataset; download not completed and no recordings included. Garage microphone recordings are not a matched dyno experiment.
+
+## Valve blowdown experiment
+
+The [original MIT simulator's synthesis input](https://github.com/ange-yaghi/engine-sim/blob/85f7c3b959a908ed5232ede4f1a4ac7eafe6b630/src/piston_engine_simulator.cpp) includes runner pressure and directional dynamic pressure per cylinder. That suggested checking sources upstream of the tailpipe. The following independent approximation uses the valve momentum flux. No upstream audio or code is included.
+
+With RK2 or WENO, `strouhal-blowdown` keeps outlet Strouhal radiation and adds a compact force dipole at each primary. For positive exhaust flow the pressure ratio and upstream temperature give isentropic speed U up to the sonic throat. The effective force in newtons is
+
+    F = mass_flow * U * (0.25 + 0.01 * z)
+    p = jet_noise_gain * dF/dt / (4 pi c_air microphone_distance_m)
+
+Here z is seeded independently per cylinder and passed through two poles with characteristic frequency 0.2 U / exhaust valve diameter (100–12000 Hz). The scale follows the sum of squared impulse-response taps for a fixed pole and uniform innovations. The derivative is taken at the physics clock before the existing decimator. A closing valve can produce a final transient. Reverse flow supplies no force. The dipole does not feed back into the solver.
+
+The 0.25 coherent and 0.03 RMS turbulent fractions are listening estimates including projection and transmission. Bank gain controls both outlet and valve coupling. The bank mic distance and pan stand in for primary placement. Wall impedance, propagation delays, valve curtain jet geometry, directivity and shielding are unresolved. The model cannot predict absolute SPL. No measured or upstream matched audio is used for calibration.
+
+### Controlled checks
+
+Use `inline-four-full.json` with `resolution-coarse.json`, setting intake and mechanical gain to 0.25 and 0.1 respectively. At 4000 RPM and throttle 0.45 the baseline exhaust RMS was −3.30 dBFS. With both pressure mix and jet gain zero the volume-flow path alone measured −9.13 dBFS. Subtracting separate pressure-off and jet-off runs from the baseline isolated −9.38 dBFS of pressure and −52.17 dBFS of outlet turbulence. These signals are correlated. Levels cannot be added in dB.
+
+Changing only the jet model and subtracting the baseline mix isolates −26.46 dBFS of valve sound. Repeating the pair at full throttle gives −25.59 dBFS. Repeating at 0.45 with fuel cut throughout gives −52.72 dBFS. This is a fired versus motored comparison including gas-state changes. It does not isolate instantaneous heat release. Measurements use stereo sample RMS on raw float files, with no peak adjustment.

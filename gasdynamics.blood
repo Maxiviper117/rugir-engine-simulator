@@ -44,7 +44,7 @@ fn gas_valid(g:Gas)->bool {
 @derive(Copy)
 struct GasTube {start:u64,cells:u64,dx:f64,cross:f64,end_cross:f64,drag:f64,physical_wall:bool,wall_temp:f64,roughness:f64,heat_scale:f64}
 @derive(Copy)
-struct GasSource {mass_flow:f64,enthalpy:f64,jet:f64}
+struct GasSource {speed:f64,mass_flow:f64,enthalpy:f64,jet:f64}
 // Exactly integrated damped oscillator under a constant forcing per sample.
 // x is pressure-equivalent displacement; velocity/omega rejects DC.
 @derive(Copy)
@@ -63,6 +63,7 @@ fn header_step(mut mode:HeaderResonance,p:f64)->f64 {
     mode.v/mode.omega*mode.gain
 }
 struct GasNetwork {
+    blowdown:Vec<Blowdown>,
     cells:Vec<Gas>,tubes:Vec<GasTube>,collector:Vec<Gas>,mass_flux:Vec<f64>,energy_flux:Vec<f64>,
     last_outflow:Vec<f64>,dc:Vec<f64>,muffled:Vec<f64>,noise_lp:Vec<f64>,rng:u64,
     header_modes:Vec<HeaderResonance>,header_pressure:Vec<f64>,header_count:Vec<u64>,header_prev:Vec<f64>,header_transient:Vec<f64>,
@@ -109,7 +110,12 @@ fn create_gas_network(e:Engine,s:Scenario,dt:f64)->GasNetwork {
     for i in 0..e.cylinders.len() {count[e.cylinders[i].bank]+=1}
     let scratch=Vec.filled(cells.len(),reservoir(e.intake.ambient_pa,300.0))
     let saved=Vec.filled(cells.len(),reservoir(e.intake.ambient_pa,300.0))
-    GasNetwork {stage_prim:Vec.filled(cells.len(),primitive(reservoir(e.intake.ambient_pa,300.0))),stage:move scratch,old_cells:move saved,old_collectors:Vec.filled(m,reservoir(e.intake.ambient_pa,300.0)),outflow:Vec.filled(m,0.0),outlet_pressure:Vec.filled(m,0.0),outlet_memory:Vec.filled(m,0.0),outlet_mean_velocity:Vec.filled(m,0.0),outvolume:Vec.filled(m,0.0),jet_lo:Vec.filled(m,0.0),jet_hi:Vec.filled(m,0.0),wall_energy_stage:0.0,wall_energy_total:0.0,max_energy_error:0.0,header_modes:move modes,header_pressure:Vec.filled(m,0.0),header_count:move count,header_prev:Vec.filled(m,0.0),header_transient:Vec.filled(m,0.0),cells:move cells,tubes:move tubes,collector:move collector,mass_flux:Vec.filled(m,0.0),energy_flux:Vec.filled(m,0.0),
+    let jets:Vec<Blowdown>=[]
+    for i in 0..e.cylinders.len() {
+        let seed=(s.seed+104729*(i+1))%2147483646+1
+        jets.push(Blowdown {rng:seed,first:0.0,second:0.0,force:0.0})
+    }
+    GasNetwork {blowdown:move jets,stage_prim:Vec.filled(cells.len(),primitive(reservoir(e.intake.ambient_pa,300.0))),stage:move scratch,old_cells:move saved,old_collectors:Vec.filled(m,reservoir(e.intake.ambient_pa,300.0)),outflow:Vec.filled(m,0.0),outlet_pressure:Vec.filled(m,0.0),outlet_memory:Vec.filled(m,0.0),outlet_mean_velocity:Vec.filled(m,0.0),outvolume:Vec.filled(m,0.0),jet_lo:Vec.filled(m,0.0),jet_hi:Vec.filled(m,0.0),wall_energy_stage:0.0,wall_energy_total:0.0,max_energy_error:0.0,header_modes:move modes,header_pressure:Vec.filled(m,0.0),header_count:move count,header_prev:Vec.filled(m,0.0),header_transient:Vec.filled(m,0.0),cells:move cells,tubes:move tubes,collector:move collector,mass_flux:Vec.filled(m,0.0),energy_flux:Vec.filled(m,0.0),
         last_outflow:Vec.filled(m,0.0),dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),noise_lp:Vec.filled(m,0.0),rng:s.seed+1,max_cfl:0.0,max_mass_error:0.0,max_pipe_pressure:0.0}
 }
 

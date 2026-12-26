@@ -224,7 +224,10 @@ fn render(e:Engine,s:Scenario,float_output:bool) -> Option<Rendered> {
             }
             step_work+=result.work
             sources.push(AcousticSource {exhaust_flow:result.exhaust_flow,valve_open:result.valve_open})
-            gas_sources.push(GasSource {mass_flow:result.exhaust_flow,enthalpy:result.exhaust_enthalpy,jet:result.exhaust_jet})
+            let throat=if b.jet_model=="strouhal-blowdown" && result.exhaust_flow>0.0 {
+                throat_speed(result.exhaust_upstream_pa,exhaust_p,result.exhaust_jet*result.exhaust_jet/(GAMMA*R))
+            } else {0.0}
+            gas_sources.push(GasSource {speed:throat,mass_flow:result.exhaust_flow,enthalpy:result.exhaust_enthalpy,jet:result.exhaust_jet})
             if active {
                 peak=std.num.max(peak,result.pressure)
                 pmin=std.num.min(pmin,result.pressure)

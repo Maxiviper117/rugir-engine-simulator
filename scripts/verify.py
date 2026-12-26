@@ -35,6 +35,7 @@ def main():
         config = json.loads(engine.read_text())
         for mutate in (
             lambda e: e.update(misspelled=True),
+            lambda e: e["exhaust_banks"][0].update(jet_model="typo"),
             lambda e: e["cylinders"][0].update(primary_end_diameter_m=0),
             lambda e: e["exhaust_banks"][0].update(pipe_roughness_m=-0.1),
             lambda e: e["mechanical"]["modes"][0].update(weights=[1.0]),
@@ -63,6 +64,31 @@ def main():
         f, p = welch(sound.mean(axis=1), fs, nperseg=min(8192, len(sound)))
         expected = 4000 * 4 / 120
         assert p[abs(f-expected) < 15].sum() > 0.005 * p.sum()
+        # Hold all physics and gain settings fixed. The valve source can
+        # change only the exhaust stem and its contribution to the mix.
+        config["exhaust_banks"][0]["jet_model"] = "strouhal-blowdown"
+        jsonschema.Draft202012Validator(json.loads(
+            (ROOT / "schemas/engine.schema.json").read_text())).validate(config)
+        candidate = tmp / "blowdown.json"
+        candidate.write_text(json.dumps(config))
+        enabled = tmp / "enabled.wav"
+        audible = tmp / "audible.json"
+        controls = json.loads(scenario.read_text())
+        controls.update(intake_gain=0.25, mechanical_gain=0.1)
+        audible.write_text(json.dumps(controls))
+        reference = tmp / "reference.wav"
+        run("render-f32", engine, audible, reference)
+        run("render-f32", candidate, audible, enabled)
+        run("render-f32", candidate, audible, other)
+        assert enabled.read_bytes() == other.read_bytes()
+        for suffix in (".telemetry.csv", ".intake.wav", ".mechanical.wav"):
+            assert Path(str(reference) + suffix).read_bytes() == Path(str(enabled) + suffix).read_bytes()
+        changed = wavfile.read(enabled)[1]
+        assert np.isfinite(changed).all() and not np.array_equal(wavfile.read(reference)[1], changed)
+        updated = json.loads(Path(str(enabled) + ".json").read_text())
+        for key in ("combustion_events", "limited_steps", "gas_max_mass_error_kg",
+                    "gas_max_energy_error_j", "mean_indicated_torque_nm"):
+            assert updated[key] == metrics[key]
         # Float output intentionally exceeds unity at high gain; PCM must refuse
         # before creating files. No silent clipping or normalization.
         over = json.loads(scenario.read_text())

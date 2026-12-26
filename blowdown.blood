@@ -1,0 +1,53 @@
+namespace rugir
+
+// Isentropic valve jet speed, limited at the sonic throat. The solver's
+// exhaust_jet is a sound speed proxy and does not fall with pressure drop.
+fn throat_speed(up:f64,down:f64,temp:f64)->f64 {
+    if up<=down {return 0.0}
+    let ratio=std.num.max(2.0/(GAMMA+1.0),std.f64.pow(down/up,(GAMMA-1.0)/GAMMA))
+    std.f64.sqrt(2.0*CP*temp*(1.0-ratio))
+}
+
+@derive(Copy)
+struct Blowdown {rng:u64,first:f64,second:f64,force:f64}
+
+fn blowdown_step(mut jet:Blowdown,flow:f64,speed:f64,diameter:f64,rate:f64)->f64 {
+    // Two cascaded poles colour fluctuating force. Differentiation
+    // puts the broad radiation peak near St U/D. Normalize the innovation
+    // for unit stationary force variance at any fixed simulation rate.
+    jet.rng=(jet.rng*48271)%2147483647
+    let random=jet.rng.to_f64()/1073741823.5-1.0
+    let f=clamp(0.2*speed/diameter,100.0,12000.0)
+    let a=std.f64.exp(-2.0*PI*f/rate)
+    let k=1.0-a
+    let scale=std.f64.sqrt(3.0*(1.0+a)*(1.0+a)*(1.0+a)/(k*(1.0+a*a)))
+    jet.first+=k*(random-jet.first)
+    jet.second+=k*(jet.first-jet.second)
+    // Effective coherent and RMS fluctuating fractions include the
+    // primary wall transfer. Return dF/dt in N/s before distance and bank gain.
+    let force=std.num.max(flow,0.0)*speed*(0.25+0.03*scale*jet.second)
+    let derivative=(force-jet.force)*rate
+    jet.force=force
+    derivative
+}
+
+test "valve jet stops at equilibrium and chokes at the sonic throat" {
+    assert throat_speed(90000.0,100000.0,900.0)==0.0
+    assert throat_speed(100000.0,100000.0,900.0)==0.0
+    let sonic=std.f64.sqrt(GAMMA*R*900.0*2.0/(GAMMA+1.0))
+    assert std.f64.abs(throat_speed(300000.0,100000.0,900.0)-sonic)<1e-9
+    assert throat_speed(110000.0,100000.0,900.0)<sonic
+}
+
+test "blowdown scales with mass flux and is silent without outflow" {
+    let a=Blowdown {rng:123,first:0.0,second:0.0,force:0.0}
+    let b=a
+    assert blowdown_step(mut a,-0.1,400.0,0.03,96000.0)==0.0
+    assert blowdown_step(mut b,0.0,400.0,0.03,96000.0)==0.0
+    for i in 0..128 {
+        let x=blowdown_step(mut a,0.1,400.0,0.03,96000.0)
+        let y=blowdown_step(mut b,0.2,400.0,0.03,96000.0)
+        assert y==2.0*x
+    }
+    assert a.force!=0.0
+}

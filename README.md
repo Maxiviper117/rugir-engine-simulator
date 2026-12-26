@@ -65,6 +65,10 @@ Scenarios define a timeline of RPM, throttle, fuel cut and opposing load; sample
 
 Advanced modes include a causal approximate open-pipe radiation load, Darcy-Weisbach friction and convective heat transfer, volume-flow monopole radiation, flow-dependent Strouhal turbulence and pressure-driven structural modes. The full coupled engine is not uniformly third-order because external cylinder/valve sources are held over outer steps. Fine-resolution modes are intentionally expensive and checked for positivity and CFL stability.
 
+### Valve blowdown experiment
+
+For an A/B run, set `jet_model` to `"strouhal-blowdown"` in both banks of a copy of `examples/engines/v8-full.json`. The original `"strouhal"` model remains available. Try both engines with `examples/scenarios/loaded-v8.json` for dynamic acceleration or `examples/scenarios/rev-v8.json` for prescribed RPM. Use `render-f32` and the same monitoring attenuation for both files. These examples can exceed unity. See [calibration and limitations](docs/research.md#valve-blowdown-experiment).
+
 ## Testing
 
 ```sh

@@ -253,7 +253,7 @@ fn gas_network_higher(e:Engine,mut net:GasNetwork,sources:Vec<GasSource>,dt:f64,
         net.rng=(net.rng*48271)%2147483647
         let random=net.rng.to_f64()/1073741823.5-1.0
         net.noise_lp[i]+=lowpass_coeff(2200.0,rate)*(random-net.noise_lp[i])
-        let noise=if b.jet_model=="strouhal" {
+        let noise=if b.jet_model!="legacy" {
             let velocity=std.f64.abs(net.outvolume[i]/t.end_cross)
             let mach=clamp(velocity/end.c,0.0,1.0)
             // Broad-band subsonic jet source: characteristic peak scales
@@ -275,7 +275,18 @@ fn gas_network_higher(e:Engine,mut net:GasNetwork,sources:Vec<GasSource>,dt:f64,
         let pressure_rate=(local-net.header_prev[i])*rate
         net.header_prev[i]=local
         net.header_transient[i]+=lowpass_coeff(11000.0,rate)*(pressure_rate*0.0001-net.header_transient[i])
-        let combined=net.muffled[i]+header+b.header_transient_gain*net.header_transient[i]/b.microphone_distance_m
+        // Compact dipole at each primary, separate from tailpipe radiation.
+        let shell=0.0
+        if b.jet_model=="strouhal-blowdown" {
+            let c=std.f64.sqrt(GAMMA*R*e.intake.air_temp_k)
+            for j in 0..n {
+                if e.cylinders[j].bank==i {
+                    shell+=blowdown_step(mut net.blowdown[j],sources[j].mass_flow,sources[j].speed,e.exhaust_valve.diameter_mm*0.001,rate)
+                }
+            }
+            shell*=b.jet_noise_gain/(4.0*PI*c*b.microphone_distance_m)
+        }
+        let combined=net.muffled[i]+shell+header+b.header_transient_gain*net.header_transient[i]/b.microphone_distance_m
         stereo_l+=combined*std.f64.sqrt((1.0-b.pan)*0.5)
         stereo_r+=combined*std.f64.sqrt((1.0+b.pan)*0.5)
     }
