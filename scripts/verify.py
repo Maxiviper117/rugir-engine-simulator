@@ -72,6 +72,31 @@ def main():
         target = tmp / "clip.wav"
         run("render", engine, over_path, target, rc=4)
         assert not target.exists()
+        # Exercise the production valve path independently of intake and block audio.
+        baseline = engines / "inline-four-baseline.json"
+        controls = scenarios / "baseline-rev.json"
+        run("validate", baseline, controls)
+        run("validate", engines / "v8-full.json", controls)
+        fixed = json.loads(controls.read_text())
+        fixed.update(duration_s=0.6, timeline=[
+            dict(time_s=t, rpm=4000, throttle=0.45, fuel_cut=False, load_nm=0)
+            for t in (0.0, 0.6)
+        ])
+        fixed_path = tmp / "fixed.json"
+        fixed_path.write_text(json.dumps(fixed))
+        run("render-f32", baseline, fixed_path, wav)
+        fs, exhaust = wavfile.read(str(wav) + ".exhaust.wav")
+        assert fs == 48000 and exhaust.shape == (28800, 2)
+        assert np.isfinite(exhaust).all()
+        f, p = welch(exhaust[:, 0], fs, nperseg=14400)
+        assert abs(f[p.argmax()] - 4000 * 4 / 120) < 4
+        # Regression envelope around 1.515% for this seed, geometry and grid.
+        # The old gas outlet alone produced about 0.156%.
+        share = p[(f >= 1000) & (f < 8000)].sum() / p.sum()
+        assert 0.012 < share < 0.019, share
+        run("render-f32", baseline, fixed_path, other)
+        assert wav.read_bytes() == other.read_bytes()
+        assert Path(str(wav) + ".telemetry.csv").read_bytes() == Path(str(other) + ".telemetry.csv").read_bytes()
         bench = tmp / "wave.csv"
         run("wave-bench", bench)
         rows = list(csv.DictReader(bench.open()))

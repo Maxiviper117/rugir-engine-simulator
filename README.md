@@ -2,7 +2,7 @@
 
 **Physics-driven combustion engine sound synthesis, written in Blood.**
 
-Rugir ("to roar" in Portuguese) is an experimental headless engine simulator. It produces controllable, procedural engine audio from engine geometry, combustion, gas flow and mechanical vibration, rather than playing recorded engine samples. The CLI accepts detailed JSON engine and driving scenarios and exports audio stems alongside numerical telemetry.
+Rugir ("to roar" in Portuguese) is an experimental headless engine simulator. It synthesizes sound from engine geometry, combustion, gas flow and mechanical vibration using physics and conventional DSP only. The CLI accepts detailed JSON engine and driving scenarios and exports audio stems alongside numerical telemetry.
 
 > Research prototype: not a calibrated engine-design or dyno tool. Physical fidelity and perceptual realism are work in progress. The high-resolution models currently run offline, not in real time.
 
@@ -17,9 +17,14 @@ blood lint
 blood build --release --opt 3 -o rugir
 
 mkdir -p results
-./rugir validate examples/engines/v8-full.json examples/scenarios/rev-v8.json
-./rugir render-f32 examples/engines/v8-full.json examples/scenarios/rev-v8.json results/v8.wav
+./rugir validate examples/engines/inline-four-baseline.json examples/scenarios/baseline-rev.json
+./rugir render-f32 examples/engines/inline-four-baseline.json examples/scenarios/baseline-rev.json results/i4.wav
+./rugir render-f32 examples/engines/v8-full.json examples/scenarios/baseline-rev.json results/v8.wav
 ```
+
+These runs use identical 5.2 s controls with a blip, ramp, fuel-cut lift and reapplication. The inline four assumes an 87 mm bore, 84 mm stroke and 1-3-4-2 firing order. The cross-plane V8 has two exhaust banks. The 1,800–6,120 RPM timeline is prescribed. The geometry and controls are illustrative.
+
+Keep seed 2026, RK2, 50 mm cells, 350 ms warmup and 2× oversampling at 48 kHz to reproduce the baseline. The fixed gain of 0.003 leaves headroom. For a listening copy, the reference used 30 ms cosine edge fades and constant gain to −26 LUFS per stereo clip. Keep the raw render for measurements.
 
 The complete model is computationally expensive. For a quicker smoke test, use the linear waveguide with the supplied baseline configuration:
 
@@ -64,6 +69,12 @@ Scenarios define a timeline of RPM, throttle, fuel cut and opposing load; sample
 | `gasdynamics-weno` | WENO-Z reconstruction with SSPRK3 transport, variable-area ducts and checked mass/energy balances. |
 
 Advanced modes include a causal approximate open-pipe radiation load, Darcy-Weisbach friction and convective heat transfer, volume-flow monopole radiation, flow-dependent Strouhal turbulence and pressure-driven structural modes. The full coupled engine is not uniformly third-order because external cylinder/valve sources are held over outer steps. Fine-resolution modes are intentionally expensive and checked for positivity and CFL stability.
+
+### Exhaust sound baseline
+
+RK2 and WENO use a parallel acoustic path. Signed exhaust valve flow drives each primary, with seeded fluctuations that follow estimated valve Mach number and effective opening. Waves scatter at shared junctions and reflect from the valves and pipe ends. The radiated volume-flow derivative rolls off near the outlet aperture limit. An 800 Hz complementary crossover combines low frequencies from the gas solver with high frequencies from this duct path. The fluctuating source affects sound only. Gas mass, energy and crank motion still use the original valve discharge.
+
+The acoustic path assumes constant nominal duct temperature and diameter per tube. The gas solver retains its taper and wall models. Broadband energy depends on grid resolution and turbulence assumptions. The test in `scripts/verify.py` checks a known spectrum for regressions, without assigning it a realism score.
 
 ## Testing
 

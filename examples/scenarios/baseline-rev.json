@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "duration_s": 5.2,
+  "warmup_s": 0.35,
+  "sample_rate": 48000,
+  "oversample": 2,
+  "output_gain": 0.003,
+  "intake_gain": 0.25,
+  "mechanical_gain": 0.1,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0,
+      "rpm": 1800,
+      "throttle": 0.14,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 0.25,
+      "rpm": 1850,
+      "throttle": 0.72,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 0.68,
+      "rpm": 3550,
+      "throttle": 0.57,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 0.75,
+      "rpm": 3600,
+      "throttle": 0.03,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 1.18,
+      "rpm": 2450,
+      "throttle": 0.05,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 1.35,
+      "rpm": 2300,
+      "throttle": 0.86,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 2.5,
+      "rpm": 4900,
+      "throttle": 0.9,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.2,
+      "rpm": 6100,
+      "throttle": 0.85,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.28,
+      "rpm": 6120,
+      "throttle": 0.025,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4.1,
+      "rpm": 3700,
+      "throttle": 0.08,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4.22,
+      "rpm": 3500,
+      "throttle": 0.72,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4.5,
+      "rpm": 4480,
+      "throttle": 0.42,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4.56,
+      "rpm": 4490,
+      "throttle": 0.05,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 5.2,
+      "rpm": 2700,
+      "throttle": 0.06,
+      "fuel_cut": false,
+      "load_nm": 0
+    }
+  ],
+  "rpm_mode": "prescribed",
+  "exhaust_solver": "gasdynamics-rk2",
+  "cell_size_m": 0.05
+}

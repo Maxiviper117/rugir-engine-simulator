@@ -1,6 +1,7 @@
 namespace rugir
 
-const SLOTS: u64 = 4096
+// Cover a 5 m duct at 300 K and 48 kHz x 16, including the interpolation tap.
+const SLOTS: u64 = 16384
 
 @derive(Copy)
 struct Tube {
@@ -89,7 +90,7 @@ fn create_acoustics(e: Engine, rate: f64) -> Acoustics {
 @derive(Copy)
 struct AcousticSource {exhaust_flow:f64,valve_open:f64}
 
-fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>) -> (f64,f64) {
+fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, detail_rate:f64) -> (f64,f64) {
     let n=e.cylinders.len()
     let m=e.exhaust_banks.len()
     let at=a.cursor
@@ -116,7 +117,8 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>) 
         // Volume-velocity excitation, pressure = Z * U = c * mdot / area.
         // A bounded acoustic coupling models the transfer from nonlinear
         // gas blowdown to the small-signal duct model.
-        let drive=0.10*t.speed*s.exhaust_flow/t.cross
+        let coupling=if detail_rate>0.0 {1.0} else {0.10}
+        let drive=coupling*t.speed*s.exhaust_flow/t.cross
         a.forward[i*SLOTS+at]=drive+reflection*a.in_b[i]
         a.backward[i*SLOTS+at]=a.bank_sum[j]-a.in_f[i]
     }
@@ -139,8 +141,16 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>) 
         a.backward[j*SLOTS+at]=reflected
         a.forward[j*SLOTS+at]=a.bank_sum[i]-a.in_b[j]
         let velocity=(incident-reflected)*a.tubes[j].admittance
-        a.radiation_dc[i]+=a.dc_coeff*(velocity-a.radiation_dc[i])
-        let radiated=(velocity-a.radiation_dc[i])*600000.0
+        let radiated=if detail_rate>0.0 {
+            // Compact source, rolled off at ambient ka=1. State is filtered Q.
+            let c0=std.f64.sqrt(GAMMA*R*e.intake.air_temp_k)
+            let dq=lowpass_coeff(c0/(PI*b.diameter_m),detail_rate)*(velocity-a.radiation_dc[i])
+            a.radiation_dc[i]+=dq
+            e.intake.ambient_pa/(R*e.intake.air_temp_k)*dq*detail_rate/(4.0*PI*b.microphone_distance_m)
+        } else {
+            a.radiation_dc[i]+=a.dc_coeff*(velocity-a.radiation_dc[i])
+            (velocity-a.radiation_dc[i])*600000.0
+        }
         a.muffled[i]+=a.muffler_coeff[i]*(radiated-a.muffled[i])
         let pan=b.pan
         left+=a.muffled[i]*std.f64.sqrt((1.0-pan)*0.5)
@@ -166,4 +176,12 @@ test "tube delay changes with geometry and temperature" {
     assert std.f64.abs((b.delay.to_f64()+b.fraction)-2.0*(a.delay.to_f64()+a.fraction))<1e-9
     assert c.delay<a.delay
     assert b.gain<a.gain
+}
+
+test "fractional delay fits the coldest longest duct at maximum oversampling" {
+    let t=tube(5.0,0.055,300.0,0.16,768000.0,101325.0)
+    assert t.delay+1<SLOTS
+    let history:Vec<f64>=Vec.filled(SLOTS,0.0)
+    history[SLOTS-t.delay]=1.0
+    assert std.f64.abs(sample_delay(history,0,0,t)-t.gain*(1.0-t.fraction))<1e-12
 }

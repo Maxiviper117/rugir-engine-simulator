@@ -112,6 +112,12 @@ fn render(e:Engine,s:Scenario,float_output:bool) -> Option<Rendered> {
     let n=e.cylinders.len()
     for i in 0..n {states.push(initial(e,wrap(-e.cylinders[i].fire_deg)))}
     let sources:Vec<AcousticSource>=[]
+    let slow:Vec<f64>=Vec.filled(n,0.0)
+    let fast:Vec<f64>=Vec.filled(n,0.0)
+    let random_state=s.seed+87
+    let cross=lowpass_coeff(800.0,rate)
+    let correction_l=0.0
+    let correction_r=0.0
     let waves=create_acoustics(e,rate)
     let gas_network=create_gas_network(e,s,dt)
     let gas_mode=s.exhaust_solver!="waveguide"
@@ -223,7 +229,27 @@ fn render(e:Engine,s:Scenario,float_output:bool) -> Option<Rendered> {
                 mechanical_impulses[i]=seat_impulse(e.intake_valve,m.lash_mm,m.valve_mass_kg,m.restitution,phase,delta,dt)+seat_impulse(e.exhaust_valve,m.lash_mm,m.valve_mass_kg,m.restitution,phase,delta,dt)
             }
             step_work+=result.work
-            sources.push(AcousticSource {exhaust_flow:result.exhaust_flow,valve_open:result.valve_open})
+            // Fluctuations drive acoustics only. Keep the gas mass and energy fluxes unchanged.
+            let excitation=result.exhaust_flow
+            if higher {
+                // Valve shear-layer fluctuation. Normalize difference of two
+                // one-poles for stationary unit RMS, uniform innovations.
+                random_state=(random_state*48271)%2147483647
+                let z=random_state.to_f64()/1073741823.5-1.0
+                let curtain=valve_area(e.exhaust_valve,wrap(angle+delta-cylinder.fire_deg))
+                let rho=if excitation>0.0 {result.pressure/(R*temp)} else {port.rho}
+                let c=if excitation>0.0 {std.f64.sqrt(GAMMA*R*temp)} else {port.c}
+                let mach=clamp(std.f64.abs(excitation)/(c*rho*std.num.max(curtain,0.0000001)),0.0,1.0)
+                let diameter=std.f64.sqrt(4.0*curtain/PI)
+                let freq=clamp(0.2*mach*c/std.num.max(diameter,0.003),200.0,10000.0)
+                let h=lowpass_coeff(2.0*freq,rate)
+                let l=lowpass_coeff(0.5*freq,rate)
+                fast[i]+=h*(z-fast[i])
+                slow[i]+=l*(z-slow[i])
+                let norm=std.f64.sqrt(3.0/(h/(2.0-h)+l/(2.0-l)-2.0*h*l/(h+l-h*l)))
+                excitation*=1.0+0.10*mach*clamp((fast[i]-slow[i])*norm,-4.0,4.0)
+            }
+            sources.push(AcousticSource {exhaust_flow:excitation,valve_open:result.valve_open})
             gas_sources.push(GasSource {mass_flow:result.exhaust_flow,enthalpy:result.exhaust_enthalpy,jet:result.exhaust_jet})
             if active {
                 peak=std.num.max(peak,result.pressure)
@@ -248,14 +274,19 @@ fn render(e:Engine,s:Scenario,float_output:bool) -> Option<Rendered> {
             boost_max=std.num.max(boost_max,turbo.boost)
             turbo_rpm_max=std.num.max(turbo_rpm_max,turbo.shaft_rpm)
         }
-        let sound=if gas_mode {
+        let resolved=if gas_mode {
             let .Some(sound)=if higher {gas_network_higher(e,mut gas_network,gas_sources,dt,turbo.backpressure,weno)} else {gas_network_step(e,mut gas_network,gas_sources,dt,turbo.backpressure)} else {return .None}
             sound
         } else {
-            let sound=advance_waveguide(e,mut waves,sources)
+            let sound=advance_waveguide(e,mut waves,sources,0.0)
             for i in 0..n {bank_feedback[i]=waves.in_b[i]}
             sound
         }
+        // Parallel acoustic solve. Complementary split LP(gas) + HP(duct).
+        let detail=if higher {advance_waveguide(e,mut waves,sources,rate)} else {resolved}
+        correction_l+=cross*(resolved.0-detail.0-correction_l)
+        correction_r+=cross*(resolved.1-detail.1-correction_r)
+        let sound=(detail.0+correction_l,detail.1+correction_r)
         // Intake mouth flow/pressure ripple and mechanical pressure forcing.
         // Seeded airflow turbulence is modulated by actual throttle flow.
         rng=(rng*48271)%2147483647
