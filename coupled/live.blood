@@ -18,10 +18,13 @@ const LIVE_FRAMES:u64=480
 
 @derive(Copy)
 struct Rev {
-    rpm:f64, plate:f64, cut:bool, angle:f64
+    rpm:f64, plate:f64, angle:f64,
+    // cut stays latched through recovery. firing is the permitted share
+    // of combustion events, independent of shift and overrun cuts.
+    cut:bool, firing:f64
 }
 
-fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,angle:0.0} }
+fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,firing:1.0,angle:0.0} }
 
 struct LiveEngine {
     stage:Stage, master:Master, cycle:LiveCycle, cabin:Cabin, line:Driveline, whine:GearWhine, road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
@@ -87,7 +90,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         let attack=std.num.max(0.0,r.plate-motor.manifold)
         let load=motor.road.load
         let cut=overrun_fraction(motor.cycle)
-        let power=if r.cut {0.0} else {shift_power(motor.road)*(1.0-cut)*(0.22+0.78*motor.manifold+1.25*attack+0.22*load)}
+        let power=shift_power(motor.road)*(1.0-cut)*(0.22+0.78*motor.manifold+1.25*attack+0.22*load)
         let breath=0.0
         let exhaust_spring=0.0
         let idle_weight=clamp((1700.0-r.rpm)/750.0,0.0,1.0)
@@ -98,6 +101,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             if phase<delta {
                 let scatter=e.combustion.cycle_variation*(1.5+3.5*idle_weight+overrun)
                 let trapped=power*port_fill(mut motor.inlet,i)
+                if !allow_firing(mut motor.cycle,i,r.firing) {trapped=0.0}
                 trap_charge(mut motor.cycle,i,trapped,scatter,mut motor.rng[i])
             }
             let pressure=0.0
@@ -118,8 +122,9 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
                 // Even without combustion the wheels drive the pistons.
                 // Approximate the extra exhaust flow from mean piston speed.
                 let piston_speed=2.0*e.stroke_mm*0.001*r.rpm/60.0
-                let pumping=0.058+cut*0.10*clamp(piston_speed/18.0,0.0,1.0)
                 let fired=motor.cycle.fuel[i]
+                let motoring=if fired==0.0 {1.0} else {cut}
+                let pumping=0.058+motoring*0.10*clamp(piston_speed/18.0,0.0,1.0)
                 let surge=1.0+0.32*motor.cycle.restart
                 motor.charge[i]=pumping+surge*(0.43*fired+0.17*residual)
                 // A larger pressure ratio releases a sharper initial pulse.
@@ -166,6 +171,34 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
 
 @derive(Copy)
 pub struct LiveOptions {crossover:bool,lfa:bool}
+
+test "MT-10 holds first on the limiter and restores all cylinders after a quickshift" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/mt10.json")?)?
+        let m=start_live(e,.Mt10)
+        let pcm=Vec.filled(2*LIVE_FRAMES,0.0)
+        m.road.gear=1
+        m.shaft.rpm=11500.0
+        m.shaft.plate=1.0
+        m.road.velocity=m.shaft.rpm*PI*m.road.radius/(30.0*ratio(1,.Mt10))
+        let mixed:u64=0
+        for block in 0..60 {
+            live_block(e,mut m,1.0,mut pcm)
+            if m.shaft.cut {
+                let firing:u64=0
+                for i in 0..4 {if m.cycle.fuel[i]>0.0 {firing+=1}}
+                if firing>0 && firing<4 {mixed+=1}
+            }
+        }
+        assert mixed>1 && !m.cycle.cut && m.shaft.firing<1.0
+        let mode=manual_shifts()
+        let pedal=drive_input(mut mode,mut m.road,false,12,e.redline_rpm,m.shaft.rpm)
+        assert m.road.quick==.Up
+        for block in 0..12 {live_block(e,mut m,pedal,mut pcm)}
+        assert m.road.gear==2 && !m.shaft.cut && m.shaft.firing==1.0
+        for i in 0..4 {assert m.cycle.fuel[i]>0.0}
+    }
+}
 
 test "live V12 idles, reaches the limiter, resumes firing and coasts down" {
     provide {std.sys.Host} {

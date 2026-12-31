@@ -5,7 +5,7 @@ namespace rugir.coupled
 // mean torque, only the alternating part drives crank vibration.
 struct LiveCycle {
     motored:Vec<f64>, fired:Vec<f64>, lever:Vec<f64>,
-    fuel:Vec<f64>, timing:Vec<f64>, variation:Vec<f64>,
+    firing_error:f64, fuel:Vec<f64>, timing:Vec<f64>, variation:Vec<f64>,
     mean:f64, ripple:f64, twist:f64, natural:f64,
     cam:HeaderResonance, spring:f64, mesh_order:f64,
     heat:f64, gas:f64, film:f64, deposits:f64, restart:f64, oxygen:f64, cut:bool, cut_progress:f64, flash:Vec<f64>
@@ -50,10 +50,22 @@ fn reference_cycle(e:Engine) -> LiveCycle {
     let teeth=2.0*std.f64.floor(clamp(PI*bore/0.016,14.0,26.0)+0.5)
     let cam_hz=clamp(145.0/bore,900.0,3200.0)
     LiveCycle {motored:move cold,fired:move hot,lever:move lever,
-        fuel:Vec.filled(n,0.22),timing:Vec.filled(n,0.0),flash:Vec.filled(n,0.0),
+        firing_error:0.0,fuel:Vec.filled(n,0.22),timing:Vec.filled(n,0.0),flash:Vec.filled(n,0.0),
         variation:Vec.filled(n,0.0),twist:0.0,natural:natural,spring:0.0,
         mesh_order:teeth*PI/360.0,cam:header_resonance(cam_hz,3.0,1.0,1.0/LIVE_RATE),
         mean:0.0,ripple:0.0,heat:0.0,gas:0.0,film:0.0,deposits:0.0,restart:0.0,oxygen:0.0,cut:false,cut_progress:0.0}
+}
+
+// Carry the rounding error across banks and limiter bounces. Slightly
+// vary the rounding threshold with the preceding burn so an even firing
+// order at half power doesn't keep cutting the same bank.
+fn allow_firing(mut c:LiveCycle,i:u64,fraction:f64) -> bool {
+    if fraction==1.0 {return true}
+    if fraction==0.0 {return false}
+    c.firing_error+=fraction
+    if c.firing_error<0.5+0.2*c.variation[i] {return false}
+    c.firing_error-=1.0
+    true
 }
 
 // Keep some residual charge variation from the preceding firing. A weak
@@ -303,6 +315,26 @@ test "in-gear lift tapers the exhaust across firings and still reaches zero fuel
         }
         assert m.cycle.cut && m.road.velocity<speed && m.road.transmitted_nm<0.0
         for i in 0..m.cycle.fuel.len() {assert m.cycle.fuel[i]==0.0}
+    }
+}
+
+test "partial cuts track requested torque without starving either alternating bank" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
+        let c=reference_cycle(e)
+        let seed:u64=2027
+        let fired:Vec<f64>=[0.0,0.0]
+        for j in 0..800 {
+            let i=j%e.cylinders.len()
+            let bank=e.cylinders[i].bank
+            assert !allow_firing(mut c,i,0.0) && allow_firing(mut c,i,1.0)
+            let burn=allow_firing(mut c,i,0.5)
+            if burn {fired[bank]+=1.0}
+            trap_charge(mut c,i,if burn {1.0} else {0.0},0.05,mut seed)
+            assert (c.fuel[i]>0.0)==burn
+            assert std.f64.abs(fired[0]+fired[1]-0.5*(j+1).to_f64())<1.0
+        }
+        for i in 0..2 {assert bounded(fired[i],150.0,250.0)}
     }
 }
 

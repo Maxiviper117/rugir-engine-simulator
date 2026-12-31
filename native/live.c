@@ -334,7 +334,7 @@ static void draw(HDC dest) {
     label(dc,288,128,title,muted,L"RPM");
     swprintf(text,64,L"LIMIT   %d",redline);
     label(dc,510,128,label_font,muted,text);
-    if (read_state(&limiting)) label(dc,510,93,title,red,L"FUEL CUT");
+    if (read_state(&limiting)) label(dc,510,93,title,red,L"LIMITER");
     for (int i=0; i<55; ++i) {
         COLORREF color = i>=50 ? red : orange;
         fill(dc,28+i*11,170,9,36,(i*redline < speed*55) ? color : track);
