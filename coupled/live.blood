@@ -51,7 +51,9 @@ fn tuned_live(e:Engine,vehicle:Vehicle,v:Voice) -> LiveEngine {
         travel.push(tube(c.primary_length_m+b.length_m,b.diameter_m,b.gas_temp_k,
             b.attenuation_per_m,LIVE_RATE,e.intake.ambient_pa))
     }
-    LiveEngine {stage:open_air(),master:clean_master(),cycle:reference_cycle(e),cabin:new_cabin(v),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:idle(),pipes:create_acoustics(e,LIVE_RATE),
+    let shaft=idle()
+    shaft.rpm=idle_rpm(vehicle)
+    LiveEngine {stage:open_air(),master:clean_master(),cycle:reference_cycle(e),cabin:new_cabin(v),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:shaft,pipes:create_acoustics(e,LIVE_RATE),
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),

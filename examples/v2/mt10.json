@@ -1,0 +1,159 @@
+{
+  "schema_version": 2,
+  "name": "Yamaha MT-10  /  CP4 998 cc",
+  "bore_mm": 79.0,
+  "stroke_mm": 50.9,
+  "rod_mm": 103.0,
+  "compression_ratio": 12.0,
+  "redline_rpm": 12000.0,
+  "intake_valve": {
+    "open_deg": 337.0,
+    "duration_deg": 265.0,
+    "diameter_mm": 31.0,
+    "max_lift_mm": 9.3,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "exhaust_valve": {
+    "open_deg": 126.0,
+    "duration_deg": 258.0,
+    "diameter_mm": 25.0,
+    "max_lift_mm": 8.2,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "combustion": {
+    "spark_advance_deg": 26.0,
+    "burn_duration_deg": 54.0,
+    "wiebe_shape": 2.0,
+    "air_fuel_ratio": 13.4,
+    "fuel_lhv_j_kg": 44000000.0,
+    "wall_temp_k": 440.0,
+    "wall_h_w_m2k": 165.0,
+    "cycle_variation": 0.019,
+    "burn_rpm_exponent": 0.0,
+    "model": "wiebe"
+  },
+  "intake": {
+    "plenum_l": 5.8,
+    "throttle_diameter_mm": 80.0,
+    "idle_area_fraction": 0.003,
+    "air_temp_k": 300.0,
+    "ambient_pa": 101325.0
+  },
+  "exhaust_banks": [
+    {
+      "length_m": 0.82,
+      "diameter_m": 0.052,
+      "gas_temp_k": 870.0,
+      "attenuation_per_m": 0.21,
+      "muffler_cutoff_hz": 3850.0,
+      "backpressure_pa": 3200.0,
+      "pan": 0.13,
+      "collector_volume_l": 1.35,
+      "microphone_distance_m": 0.8,
+      "jet_noise_gain": 0.12,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.052,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 0.22,
+      "chamber_m": 0.36,
+      "chamber_id": 0.085
+    }
+  ],
+  "cylinders": [
+    {
+      "id": 1,
+      "bank": 0,
+      "fire_deg": 0.0,
+      "primary_length_m": 0.485,
+      "primary_diameter_m": 0.034,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.034
+    },
+    {
+      "id": 3,
+      "bank": 0,
+      "fire_deg": 270.0,
+      "primary_length_m": 0.458,
+      "primary_diameter_m": 0.034,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.034
+    },
+    {
+      "id": 2,
+      "bank": 0,
+      "fire_deg": 450.0,
+      "primary_length_m": 0.462,
+      "primary_diameter_m": 0.034,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.034
+    },
+    {
+      "id": 4,
+      "bank": 0,
+      "fire_deg": 540.0,
+      "primary_length_m": 0.479,
+      "primary_diameter_m": 0.034,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.034
+    }
+  ],
+  "crankshaft": {
+    "inertia_kg_m2": 0.048,
+    "friction_nm": 5.2,
+    "viscous_nm_per_rad_s": 0.013,
+    "limiter_hysteresis_rpm": 260.0
+  },
+  "resonators": [],
+  "mechanical": {
+    "model": "modal",
+    "valve_mass_kg": 0.023,
+    "lash_mm": 0.12,
+    "restitution": 0.1,
+    "mic_distance_m": 0.65,
+    "modes": [
+      {
+        "frequency_hz": 920,
+        "q": 3.5,
+        "gain": 0.003,
+        "weights": [
+          1.0,
+          -0.7,
+          1.0,
+          -0.7
+        ]
+      },
+      {
+        "frequency_hz": 2760,
+        "q": 6,
+        "gain": 0.009,
+        "weights": [
+          1.0,
+          1.0,
+          -0.8,
+          -0.8
+        ]
+      },
+      {
+        "frequency_hz": 5800,
+        "q": 8,
+        "gain": 0.018,
+        "weights": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ],
+    "contact": "finite",
+    "stiffness_n_m": 65000000
+  }
+}

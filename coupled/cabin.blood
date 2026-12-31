@@ -15,12 +15,20 @@ fn new_cabin(v:Voice) -> Cabin {
 
 // Keep the filters warm in both views. A reversible 60 ms ramp changes
 // only the listener position, leaving the engine and driveline untouched.
-fn listener(mut c:Cabin,exhaust:(f64,f64),air:f64,tick:f64,box:f64,line:f64) -> (f64,f64) {
+fn listener(mut c:Cabin,rider:bool,exhaust:(f64,f64),air:f64,tick:f64,box:f64,line:f64) -> (f64,f64) {
     let step=1.0/(0.060*LIVE_RATE)
     c.mix=clamp(c.mix+(if c.inside {step} else {-step}),0.0,1.0)
     let x=c.mix*c.mix*(3.0-2.0*c.mix)
     c.left+=c.lowpass*(exhaust.0-c.left)
     c.right+=c.lowpass*(exhaust.1-c.right)
+    let outside=air+tick+0.38*box+0.22*line
+    if rider {
+        // At the bars the airbox sits close to the listener, with the
+        // silencer behind and no enclosed passenger compartment.
+        let close=1.75*air+1.15*tick+0.43*box+0.42*line
+        let common=outside+x*(close-outside)
+        return ((1.0-x)*exhaust.0+0.40*x*c.left+common,(1.0-x)*exhaust.1+0.40*x*c.right+common)
+    }
     let center=0.5*(c.left+c.right)
     let body=header_step(mut c.body,center+0.3*line)
     let cabin=header_step(mut c.cavity,center+air)
@@ -28,7 +36,6 @@ fn listener(mut c:Cabin,exhaust:(f64,f64),air:f64,tick:f64,box:f64,line:f64) -> 
     // The unfiltered exhaust carries the short pressure edges that
     // excite higher panel modes even with the direct path attenuated.
     let panel=header_step(mut c.panel,exhaust.0+0.6*exhaust.1)
-    let outside=air+tick+0.38*box+0.22*line
     let inside=0.11*center+0.74*body+0.8*cabin+1.3*air+tick+panel
         +1.6*box+1.6*line+tunnel
     let common=outside+x*(inside-outside)
@@ -37,16 +44,16 @@ fn listener(mut c:Cabin,exhaust:(f64,f64),air:f64,tick:f64,box:f64,line:f64) -> 
 
 test "reversing a cockpit fade preserves filter history and exterior levels" {
     let c=new_cabin(base_voice())
-    let outside=listener(mut c,(0.4,0.2),0.1,0.0,0.0,0.0)
+    let outside=listener(mut c,false,(0.4,0.2),0.1,0.0,0.0,0.0)
     assert outside.0==0.5 && bounded(outside.1,0.2999,0.3001)
     c.inside=true
-    for i in 0..1440 {let _sample=listener(mut c,(0.4,0.2),0.1,0.0,0.0,0.0)}
+    for i in 0..1440 {let _sample=listener(mut c,false,(0.4,0.2),0.1,0.0,0.0,0.0)}
     assert bounded(c.mix,0.499,0.501)
-    let middle=listener(mut c,(0.4,0.2),0.1,0.0,0.0,0.0)
+    let middle=listener(mut c,false,(0.4,0.2),0.1,0.0,0.0,0.0)
     c.inside=false
-    let back=listener(mut c,(0.4,0.2),0.1,0.0,0.0,0.0)
+    let back=listener(mut c,false,(0.4,0.2),0.1,0.0,0.0,0.0)
     assert std.f64.abs(back.0-middle.0)<0.001 && middle.0<outside.0
-    for i in 0..1500 {let _sample=listener(mut c,(0.4,0.2),0.1,0.0,0.0,0.0)}
+    for i in 0..1500 {let _sample=listener(mut c,false,(0.4,0.2),0.1,0.0,0.0,0.0)}
     assert c.mix==0.0
 }
 

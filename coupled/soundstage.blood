@@ -87,7 +87,7 @@ fn soundstage(mut s:Stage,mut c:Cabin,frame:u64,d:Drive,exhaust:(f64,f64),
     let axle=stem(mut s,at,4,diff)
     let tread=surface(mut s,d)
     let tyres=stem(mut s,at,5,road+tread)
-    let common=listener(mut c,pipes,intake,block,gears,axle+tyres)
+    let common=listener(mut c,d.vehicle==.Mt10,pipes,intake,block,gears,axle+tyres)
     s.bay=approach(s.bay,s.position==2)
     s.tail=approach(s.tail,s.position==3)
     let normal=1.0-s.bay-s.tail
