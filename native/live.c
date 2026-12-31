@@ -11,7 +11,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 548, MAX_ENGINES = 8 };
+enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 596, MAX_ENGINES = 8 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -25,12 +25,15 @@ static volatile LONG keys, rpm, throttle, limiting, volume = 35;
 static volatile LONG pending, gear, kmh, load, drive_state;
 static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
 static int engine_count;
-static volatile LONG requested, current, cockpit;
-static const RECT views[] = {{195,396,410,432},{417,396,632,432}};
+static volatile LONG requested, current, cockpit, automatic;
+static const RECT choices[] = {
+    {195,396,410,432},{417,396,632,432},
+    {195,444,410,480},{417,444,632,480}
+};
 
-static int view_at(POINT point) {
-    for (int i=0; i<2; ++i)
-        if (PtInRect(&views[i],point)) return i;
+static int choice_at(POINT point) {
+    for (int i=0; i<4; ++i)
+        if (PtInRect(&choices[i],point)) return i;
     return -1;
 }
 static const wchar_t *const short_name[] = {L"",L"I4",L"V6",L"V8",L"LFA V10",L"V12",L"M3 I6",L"GTR",L"Custom"};
@@ -123,6 +126,7 @@ static void draw(HDC dest) {
     swprintf(text,64,L"%3d km/h",(int)read_state(&kmh));
     label(dc,156,215,title,white,text);
     if (state==3) label(dc,316,221,small,red,L"SHIFT BLOCKED");
+    else if (state==5) label(dc,316,221,small,orange,L"E TO DRIVE");
     else if (state==4) label(dc,316,221,small,orange,L"CLUTCH IN");
     else if (state==2) label(dc,316,221,small,red,L"BRAKING");
     else if (state==1) label(dc,316,221,small,orange,L"SHIFTING");
@@ -140,16 +144,19 @@ static void draw(HDC dest) {
     fill(dc,195,313,437*power/100,7,RGB(80,209,183));
     SetViewportOrgEx(dc,0,0,NULL);
     label(dc,28,404,small,white,L"C   SOUND");
-    int inside=read_state(&cockpit);
-    for (int i=0; i<2; ++i) {
-        RECT r=views[i];
-        fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,i==inside ? RGB(80,209,183) : track);
-        SetTextColor(dc,i==inside ? RGB(17,21,25) : white);
-        DrawTextW(dc,i ? L"COCKPIT" : L"EXTERIOR",-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    label(dc,28,452,small,white,L"A   SHIFT MODE");
+    const wchar_t *captions[] = {L"EXTERIOR",L"COCKPIT",L"MANUAL",L"AUTOMATIC"};
+    int modes[] = {read_state(&cockpit),read_state(&automatic)};
+    for (int i=0; i<4; ++i) {
+        RECT r=choices[i];
+        bool on=modes[i/2]==i%2;
+        fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,on ? RGB(80,209,183) : track);
+        SetTextColor(dc,on ? RGB(17,21,25) : white);
+        DrawTextW(dc,captions[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
-    fill(dc,28,449,604,1,track);
-    label(dc,28,468,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
-    label(dc,28,502,small,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
+    fill(dc,28,497,604,1,track);
+    label(dc,28,516,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
+    label(dc,28,550,small,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -174,14 +181,14 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         POINT point={(short)LOWORD(data),(short)HIWORD(data)};
         int index=tab_at(point);
         if (index>=0) InterlockedExchange(&requested,index);
-        int view=view_at(point);
-        if (view>=0) InterlockedExchange(&cockpit,view);
+        int choice=choice_at(point);
+        if (choice>=0) InterlockedExchange(choice<2 ? &cockpit : &automatic,choice%2);
         return 0;
     }
     case WM_SETCURSOR: {
         POINT point;
         if (LOWORD(data)==HTCLIENT && GetCursorPos(&point) && ScreenToClient(w,&point) &&
-            (tab_at(point)>=0 || view_at(point)>=0)) {
+            (tab_at(point)>=0 || choice_at(point)>=0)) {
             SetCursor(LoadCursorW(NULL,MAKEINTRESOURCEW(32649)));
             return TRUE;
         }
@@ -195,6 +202,7 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
                 if (shortcut(engines[i].slot)==(int)key) InterlockedExchange(&requested,i);
         }
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
+        else if (key=='A' && !(data & (1L<<30))) InterlockedXor(&automatic,1);
         else if (key=='C' && !(data & (1L<<30))) InterlockedXor(&cockpit,1);
         else if ((key=='E' || key=='Q' || key=='N') && !(data & (1L<<30)))
             InterlockedExchange(&pending,key=='E' ? 1 : key=='Q' ? 2 : 3);
@@ -290,7 +298,7 @@ int32_t rugir_live_open(uint64_t initial) {
     WAVEFORMATEX fmt = {WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
     if (initial>=(uint64_t)engine_count) return 1;
     current=requested=(LONG)initial;
-    cockpit=0;
+    cockpit=automatic=0;
     completed = CreateEventW(NULL,FALSE,FALSE,NULL);
     ready = CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!completed || !ready) goto fail;
@@ -312,8 +320,9 @@ int32_t rugir_live_input(void) {
     LONG state = read_state(&keys);
     if (state<0) return -1;
     LONG held=(state & 24) ? 4 : (state & 6) ? 2 : (state & 1);
-    // Decimal fields shared with selected_block: clutch, view, engine, shift, pedal.
-    return ((state & 32) ? 10000 : 0)+1000*read_state(&cockpit)+100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
+    // Decimal fields shared with selected_block: auto, clutch, view, engine, shift, pedal.
+    return 100000*read_state(&automatic)+((state & 32) ? 10000 : 0)+1000*read_state(&cockpit)
+        +100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
 }
 
 int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,

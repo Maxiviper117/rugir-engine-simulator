@@ -78,7 +78,11 @@ The v2 file works independently with the existing CLI. For example, `./rugir val
 
 ### Keyboard controls
 
-Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch works automatically unless you hold **Shift**. Hold **Space** to stop and tap **N** to free-rev again.
+Press **A** or click **Manual** or **Automatic** to switch modes while driving. The setting stays with you across engine changes.
+
+**Manual** is the default. Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch works automatically unless you hold **Shift**. Hold **Space** to stop and tap **N** to free-rev again.
+
+In **Automatic**, hold **W** to launch and accelerate. Light throttle shifts earlier, full throttle shifts near 94% of redline, and slowing down brings you back through the gears. **Q** and **E** override automatic shifts for one second. Hold **Shift** to take over the clutch. **N** holds neutral for free-revving until you tap **E** to resume driving.
 
 Press **C** or click **Exterior** or **Cockpit** on any engine. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. In the GTR it also brings the gearbox and differential forward. The mix fades over 60 ms and follows you across engine changes.
 
@@ -88,6 +92,7 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 | --- | --- |
 | Hold W or Up | Full throttle |
 | Hold S | Light throttle (16%) |
+| A | Toggle manual or automatic shifting |
 | E / Q | Shift up / down one gear |
 | Hold Shift | Press the clutch pedal to free-rev in gear. Release to re-engage drive. |
 | N | Select neutral |

@@ -5,7 +5,7 @@ namespace rugir.coupled
 const FADE_FRAMES:u64=7*LIVE_FRAMES
 struct Selector {
     engines:Vec<Engine>, motors:Vec<LiveEngine>, slots:Vec<u64>,
-    active:u64, previous:u64, fade:u64, tail:Vec<f64>
+    active:u64, previous:u64, fade:u64, tail:Vec<f64>, gearbox:ShiftControl
 }
 
 fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
@@ -55,7 +55,7 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         engines.push(move e)
         slots.push(i+1)
     }
-    .Some(Selector {engines:move engines,motors:move motors,slots:move slots,
+    .Some(Selector {gearbox:manual_shifts(),engines:move engines,motors:move motors,slots:move slots,
         active:initial,previous:initial,fade:FADE_FRAMES,tail:Vec.filled(LIVE_FRAMES*2,0.0)})
 }
 
@@ -95,14 +95,15 @@ fn switch_to(mut s:Selector, next:u64) {
 fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     // The host keeps the latest choice latched, so rapid clicks settle on
     // the last selection once the current transition has completed.
-    // Decimal fields from rugir_live_input: clutch, view, engine, shift, pedal.
-    let held=input>=10000
+    // Decimal fields from rugir_live_input: auto, clutch, view, engine, shift, pedal.
+    let automatic=input>=100000
+    let held=(input/10000)%10==1
     let cockpit=(input/1000)%10==1
     if held {clutch_pedal(mut s.motors[s.active].road,true)}
     switch_to(mut s,((input/100)%10).to_u64())
     let a=s.active
     s.motors[a].cabin.inside=cockpit
-    let pedal=controls(mut s.motors[a].road,input%100,s.engines[a].redline_rpm)
+    let pedal=shift_controls(mut s.gearbox,mut s.motors[a].road,automatic,input%100,s.engines[a].redline_rpm)
     // Honor a gear tap in the same input block as pedal release.
     if !held {clutch_pedal(mut s.motors[a].road,false)}
     live_block(s.engines[a],mut s.motors[a],pedal,mut pcm)
@@ -142,7 +143,7 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
         let d=s.motors[s.active].road
         let r=s.motors[s.active].shaft
         let state:i32=if d.blocked>0.0 {3} else if d.clutch==.Open {4}
-            else if d.braking {2} else if d.shift>0.0 {1} else {0}
+            else if d.braking {2} else if d.shift>0.0 {1} else if s.gearbox.neutral {5} else {0}
         if LiveHost.write(pcm.view_of(),r.rpm,r.plate,r.cut,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
             std.sys.Stdio.eprintln("Live audio playback failed")
             return 3

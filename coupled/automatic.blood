@@ -1,0 +1,145 @@
+namespace rugir.coupled
+
+// Driver choices persist across engine changes, independently of the car.
+@derive(Copy)
+struct ShiftControl {
+    neutral:bool, hold:f64
+}
+
+fn manual_shifts() -> ShiftControl {
+    ShiftControl {neutral:false,hold:0.0}
+}
+
+// Use road speed to avoid shifting on a flare while the clutch slips.
+fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,redline:f64) -> f64 {
+    let pedal=controls(mut d,input,redline)
+    if !automatic {
+        mode.neutral=false
+        mode.hold=0.0
+        return pedal
+    }
+    // Manual commands take priority, including Q from first into neutral.
+    if input/10!=0 {
+        mode.neutral=d.gear==0
+        mode.hold=1.0
+        return pedal
+    }
+    mode.hold=std.num.max(0.0,mode.hold-LIVE_FRAMES.to_f64()/LIVE_RATE)
+    if mode.neutral || d.clutch!=.Auto || d.shift>0.0 || d.blocked>0.0 {return pedal}
+    if d.gear==0 {
+        if pedal>0.0 {select_gear(mut d,1,redline)}
+        return pedal
+    }
+    if mode.hold>0.0 {return pedal}
+
+    let wheel_rpm=d.velocity*30.0/(PI*d.radius)
+    let speed=wheel_rpm*ratio(d.gear,d.vehicle)/redline
+    // Keep separate up/down thresholds. Check the lower gear too so
+    // a kickdown cannot immediately trigger an upshift.
+    let up=0.47+0.47*pedal
+    let down=0.23+0.32*pedal
+    if d.gear<6 && pedal>0.0 && speed>=up {
+        select_gear(mut d,1,redline)
+    } else if d.gear>1 && speed<down {
+        let lower=wheel_rpm*ratio(d.gear-1,d.vehicle)/redline
+        if lower<up-0.07 {select_gear(mut d,2,redline)}
+    }
+    pedal
+}
+
+test "automatic shift points follow road speed, gearing, throttle and redline" {
+    let vehicles:Vec<Vehicle>=[.Standard,.Gtr,.M3,.Lfa]
+    for i in 0..vehicles.len() {
+        let d=parked(vehicles[i])
+        let mode=manual_shifts()
+        let limit=7600.0+400.0*i.to_f64()
+        for gear in 1..7 {
+            d.gear=gear
+            d.shift=0.0
+            let vmax=limit*PI*d.radius/(30.0*ratio(gear,d.vehicle))
+            d.velocity=0.56*vmax
+            let _full=shift_controls(mut mode,mut d,true,2,limit)
+            assert d.gear==gear
+            let _light=shift_controls(mut mode,mut d,true,1,limit)
+            let next=if gear<6 {gear+1} else {gear}
+            assert d.gear==next
+            d.shift=0.0
+            let _steady=shift_controls(mut mode,mut d,true,1,limit)
+            assert d.gear==next
+            d.gear=gear
+            d.velocity=0.95*vmax
+            let _coast=shift_controls(mut mode,mut d,true,0,limit)
+            assert d.gear==gear
+            let _high=shift_controls(mut mode,mut d,true,2,limit)
+            assert d.gear==next && d.blocked==0.0
+            d.shift=0.0
+            let _again=shift_controls(mut mode,mut d,true,2,limit)
+            assert d.gear==next
+            d.velocity=0.18*vmax
+            d.gear=gear
+            let _brake=shift_controls(mut mode,mut d,true,4,limit)
+            let lower=if gear>1 {gear-1} else {gear}
+            assert d.gear==lower && d.braking
+        }
+    }
+}
+
+test "a kickdown waits for enough headroom in the lower gear" {
+    let d=parked(.M3)
+    let mode=manual_shifts()
+    d.gear=2
+    let first_limit=8000.0*PI*d.radius/(30.0*ratio(1,d.vehicle))
+    d.velocity=0.90*first_limit
+    let _near=shift_controls(mut mode,mut d,true,2,8000.0)
+    assert d.gear==2 && d.blocked==0.0
+    d.velocity=0.75*first_limit
+    let _light=shift_controls(mut mode,mut d,true,1,8000.0)
+    assert d.gear==2
+    let _full=shift_controls(mut mode,mut d,true,2,8000.0)
+    assert d.gear==1 && d.shift>0.0
+}
+
+test "automatic driving launches, accelerates through gears and returns to first on braking" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
+        let d=parked(.Gtr)
+        let r=idle()
+        let mode=manual_shifts()
+        for block in 0..1550 {
+            let before=d.gear
+            let input:i32=if block<800 {2} else {4}
+            let pedal=shift_controls(mut mode,mut d,true,input,e.redline_rpm)
+            if block<800 {assert d.gear>=before}
+            else {assert d.gear<=before}
+            for i in 0..LIVE_FRAMES {advance_drive(mut r,mut d,e,pedal,0.003997)}
+            assert d.blocked==0.0 && !r.cut
+            if block==799 {assert d.gear>=3 && d.velocity>35.0}
+        }
+        assert d.velocity==0.0 && d.gear==1
+    }
+}
+
+test "automatic mode respects the clutch, gear taps, neutral and engine switches" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/p60.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        selected_block(mut s,602,mut pcm)
+        assert s.motors[6].road.gear==0
+        selected_block(mut s,111602,mut pcm)
+        assert s.motors[6].road.gear==0 && s.motors[6].cabin.inside
+        assert s.motors[6].road.clutch==.Open
+        for i in 0..5 {selected_block(mut s,100602,mut pcm)}
+        assert s.motors[6].road.gear==1 && !s.motors[6].cabin.inside
+        selected_block(mut s,100612,mut pcm)
+        for i in 0..10 {selected_block(mut s,100602,mut pcm)}
+        assert s.motors[6].road.gear==2
+        selected_block(mut s,100632,mut pcm)
+        for i in 0..110 {selected_block(mut s,100502,mut pcm)}
+        assert s.active==5 && s.motors[5].road.gear==0 && s.gearbox.neutral
+        selected_block(mut s,100512,mut pcm)
+        assert s.motors[5].road.gear==1 && !s.gearbox.neutral
+        selected_block(mut s,502,mut pcm)
+        assert s.motors[5].road.gear==1 && s.gearbox.hold==0.0
+    }
+}
