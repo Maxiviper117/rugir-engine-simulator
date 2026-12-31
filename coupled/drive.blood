@@ -21,6 +21,9 @@ fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
     else if gear==4 {5.032} else if gear==5 {4.096} else if gear==6 {3.341} else {0.0}
 }
 
+// The first half of a shift opens the clutch, the second restores its capacity.
+fn clutch_ramp(vehicle:Vehicle) -> f64 {if vehicle==.Gtr {0.08} else {0.13}}
+
 // Level road, using the vehicle parameters of examples/v2/third.json.
 const EFFICIENCY:f64=0.93
 
@@ -62,7 +65,7 @@ fn select_gear(mut d:Drive, command:i32, redline:f64) {
     }
     d.gear=next
     d.blocked=0.0
-    d.shift=if next==0 || d.velocity<1.0 {0.0} else {0.26}
+    d.shift=if next==0 || d.velocity<1.0 {0.0} else {2.0*clutch_ramp(d.vehicle)}
 }
 
 fn controls(mut d:Drive, input:i32, redline:f64) -> f64 {
@@ -95,8 +98,9 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     d.blocked=std.num.max(0.0,d.blocked-dt)
     let k=ratio(d.gear,d.vehicle)/d.radius
     let sync=d.velocity*k*30.0/PI
-    let request=if d.shift>0.10 {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
-    let response=if d.shift>0.10 && request<r.plate {0.0025} else {0.00055}
+    let restore=if d.vehicle==.Gtr {0.06} else {0.10}
+    let request=if d.shift>restore {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
+    let response=if d.shift>restore && request<r.plate {0.0025} else {0.00055}
     r.plate+=(request-r.plate)*response
     if r.rpm>=e.redline_rpm {r.cut=true}
     if r.rpm<=e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm {r.cut=false}
@@ -120,7 +124,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     // With a short first gear the tyres can reach their grip limit
     // before the clutch locks. Trim engine torque to prevent a sustained
     // unloaded flare while the wheels are still catching up.
-    if d.vehicle!=.Standard && k>0.0 && d.shift<0.10 {
+    if d.vehicle!=.Standard && k>0.0 && d.shift<restore {
         drive=std.num.min(drive,drag+grip/(k*EFFICIENCY))
     }
     let inertia=e.crankshaft.inertia_kg_m2
@@ -134,10 +138,10 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let force=0.0
     if d.gear>0 {
         // Slip during launch, disengage near idle on a stop and ramp
-        // clutch capacity back in over the last 130 ms of each shift.
+        // clutch capacity back in over the second half of each shift.
         let launch=(r.rpm-1000.0)/(300.0+2100.0*r.plate)
         let engagement=clamp(std.num.max(launch,(sync-900.0)/300.0),0.0,1.0)
-        let capacity=650.0*engagement*clamp(1.0-d.shift/0.13,0.0,1.0)
+        let capacity=650.0*engagement*clamp(1.0-d.shift/clutch_ramp(d.vehicle),0.0,1.0)
         let slip=omega-k*free
         let gain=if slip>=0.0 {k*EFFICIENCY} else {k/EFFICIENCY}
         let demand=slip/(dt*(1.0/inertia+k*gain/mass))

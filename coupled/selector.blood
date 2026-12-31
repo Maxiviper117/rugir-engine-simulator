@@ -76,6 +76,9 @@ fn switch_to(mut s:Selector, next:u64) {
         if target>limit {d.gear=0; d.load=0.0}
         else if target>1200.0 {rpm=target}
     }
+    s.motors[next].cabin=new_cabin()
+    s.motors[next].cabin.mix=s.motors[s.active].cabin.mix
+    s.motors[next].line=quiet_driveline()
     s.motors[next].whine=quiet_gears()
     s.motors[next].road=d
     s.motors[next].shaft=Rev {rpm:rpm,plate:shaft.plate,cut:false,angle:shaft.angle}
@@ -88,12 +91,15 @@ fn switch_to(mut s:Selector, next:u64) {
 fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     // The host keeps the latest choice latched, so rapid clicks settle on
     // the last selection once the current transition has completed.
-    switch_to(mut s,(input/100).to_u64())
+    let cockpit=input>=1000
+    switch_to(mut s,((input/100)%10).to_u64())
     let a=s.active
+    s.motors[a].cabin.inside=cockpit
     let pedal=controls(mut s.motors[a].road,input%100,s.engines[a].redline_rpm)
     live_block(s.engines[a],mut s.motors[a],pedal,mut pcm)
     if s.fade<FADE_FRAMES {
         let p=s.previous
+        s.motors[p].cabin.inside=cockpit
         live_block(s.engines[p],mut s.motors[p],pedal,mut s.tail)
         for i in 0..LIVE_FRAMES {
             let x=(s.fade+1).to_f64()/FADE_FRAMES.to_f64()

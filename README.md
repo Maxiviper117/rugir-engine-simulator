@@ -54,11 +54,13 @@ Press **G** or click **GTR** while driving. To launch directly, run
 .\rugir.exe live gtr
 ```
 
-Tap **E** to engage first, hold **W**, then shift around 7,500 RPM. Lift off in gear to hear the change in gearbox tone. **N** disengages the gearbox and lets you hear the V8 alone.
+Press **C** for the cockpit mix. Tap **E** to engage first, hold **W**, then shift around 7,500 RPM. Lift off in gear to hear the change in gearbox tone as torque reverses. Press **N** while moving to hear the selected gear fade away while the differential keeps turning.
 
 The [P60 preset](examples/v2/p60.json) uses the [94 × 72 mm geometry and race power figures described by BMW](https://newsroom.bmwgroup.com/americas/bmw-na-50th-anniversary--50-stories-for-50-years--chapter-28-sibling-rivalry-bmw-na-battles-bmw-motorsport-for-the-2001-alms-title/). It models a [flat-plane V8](https://www.press.bmwgroup.com/usa/article/attachment/T0451411EN_US/634278#page=4) with alternating banks and one firing every 90°. The 8,200 RPM limiter, cylinder labels, valve and exhaust details, vehicle mass, six gear pairs and 3.90 final drive are simulation choices.
 
-The GTR synthesizes straight-cut whine in live mode only. Gearbox output revolutions per second times the selected driven gear's tooth count gives the tooth contact frequency. The same tooth counts determine the drive ratios. Torque controls volume and the balance of harmonics, with different responses under acceleration and engine braking. The sound decays as the clutch opens. No recordings are used.
+The live GTR uses the same tooth counts for drive ratios and straight-cut whine. Gearbox output revolutions per second times the selected driven gear's tooth count gives the tooth contact frequency. Shaft rotation modulates the tone, and a second gear pair adds harmonics tied to input speed. Torque sets the volume and changes the tone between acceleration and engine braking.
+
+A modeled 39-tooth crown wheel and 10-tooth pinion give the differential a pitch tied to road speed. When the clutch takes up load after a shift or torque changes direction, a short burst excites two transmission case resonances. The gear geometry, shift timing and acoustic response are estimates. All sounds are synthesized in real time without recordings.
 
 ### Lexus LFA preset
 
@@ -78,6 +80,8 @@ The v2 file works independently with the existing CLI. For example, `./rugir val
 
 Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch engages automatically. Hold **Space** to stop and tap **N** to free-rev again.
 
+Press **C** or click **Exterior** or **Cockpit** on any engine. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. In the GTR it also brings the gearbox and differential forward. The mix fades over 60 ms and follows you across engine changes.
+
 Use the **Rugir Live** window with a Windows playback device that supports 48 kHz stereo. Volume starts at 35%. The terminal stays occupied until the window closes.
 
 | Key | Action |
@@ -86,6 +90,7 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 | Hold S | Light throttle (16%) |
 | E / Q | Shift up / down one gear |
 | N | Select neutral |
+| C | Switch between exterior and cockpit sound |
 | Space or Down | Brake, overriding the throttle |
 | Release the keys or switch windows | Lift off and coast in gear, or return to idle in neutral |
 | − / + | Adjust playback volume in 5% steps |
@@ -93,7 +98,7 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 
 The default chassis uses the overall ratios from [the F50 owner’s manual, section 1.8](https://s7abe6bda7f063e33.jimcontent.com/download/version/1669887570/module/13251492249/name/Ferrari%20F50%20Owner%27s%20Manual.pdf#page=17). The level-road model uses the vehicle settings from `examples/v2/third.json` as defaults for direct engine-file launches. It accounts for wheel inertia, grip, rolling resistance, drag and engine braking. The dashboard shows speed in km/h and estimated positive engine load as a percentage of available torque. Load affects cylinder pulses, intake sound and the exhaust bypass.
 
-Each gear change takes about 0.26 seconds at speed. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
+At speed, shifts take about 0.16 seconds in the GTR and 0.26 seconds in the other cars. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
 
 Live mode uses a 950 RPM idle governor, an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host handles input and display and queues up to eight blocks (80 ms) for smooth playback when Windows batches audio notifications.
 
