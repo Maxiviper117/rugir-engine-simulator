@@ -230,6 +230,28 @@ enum { FADERS=7, BANDS=24, BAR_X=813, BAR_W=162, FIRST_Y=89, ROW_H=40 };
 static volatile LONG faders[FADERS], readings[BANDS+2];
 static int dragging=-1;
 #include "record.h"
+// Logical dashboard coordinates. Scale drawing and hit testing with
+// the same centred transform, including on maximized displays.
+enum { WIDE_W=1500, WIDE_H=740 };
+static volatile LONG wide;
+static int view_x,view_y,view_w=WIDTH,view_h=HEIGHT;
+static void layout(int w,int h) {
+    if (!w || !h) return;
+    bool expanded=w>=1270 && w*10>=h*16;
+    InterlockedExchange(&wide,expanded);
+    int width=expanded?WIDE_W:WIDTH, height=expanded?WIDE_H:HEIGHT;
+    double scale=fmin((double)w/width,(double)h/height);
+    view_w=(int)lround(scale*width);
+    view_h=(int)lround(scale*height);
+    view_x=(w-view_w)/2;
+    view_y=(h-view_h)/2;
+}
+static POINT logical(POINT p) {
+    p.x=MulDiv(p.x-view_x,wide?WIDE_W:WIDTH,view_w);
+    p.y=MulDiv(p.y-view_y,wide?WIDE_H:HEIGHT,view_h);
+    return p;
+}
+#include "dyno.h"
 
 int32_t rugir_live_fader(uint64_t index) {
     return index<FADERS ? read_state(&faders[index]) : 100;
@@ -248,6 +270,7 @@ static void reset_faders(void) {
 }
 
 static int fader_at(POINT p) {
+    if (!wide && read_state(&dyno_view)) return -1;
     for (int i=0; i<FADERS; ++i) {
         int y=FIRST_Y+ROW_H*i;
         if (p.x>=BAR_X-6 && p.x<=BAR_X+BAR_W+6 && p.y>=y-14 && p.y<=y+14) return i;
@@ -267,7 +290,8 @@ static void draw_mixer(HDC dc) {
     wchar_t text[80];
     fill(dc,660,20,1,HEIGHT-42,track);
     label(dc,687,20,title,white,L"MIXER");
-    label(dc,905,24,label_font,muted,L"Home   Reset");
+    if (!wide) label(dc,806,24,tab_font,teal,L"D   Dyno");
+    label(dc,927,24,tab_font,muted,L"Home   Reset");
     fill(dc,687,58,346,1,track);
     for (int i=0; i<FADERS; ++i) {
         int y=FIRST_Y+ROW_H*i;
@@ -302,10 +326,19 @@ static void draw_mixer(HDC dc) {
 
 static void draw(HDC dest) {
     HDC dc = CreateCompatibleDC(dest);
-    HBITMAP bitmap = CreateCompatibleBitmap(dest, WIDTH, HEIGHT);
+    RECT client_rect;
+    GetClientRect(panel,&client_rect);
+    int w=client_rect.right,h=client_rect.bottom;
+    if (w<=0 || h<=0) {DeleteDC(dc);return;}
+    HBITMAP bitmap = CreateCompatibleBitmap(dest,w,h);
     HGDIOBJ old = SelectObject(dc, bitmap);
     SetBkMode(dc, TRANSPARENT);
-    fill(dc,0,0,WIDTH,HEIGHT,RGB(17,21,25));
+    fill(dc,0,0,w,h,RGB(17,21,25));
+    int original=SaveDC(dc);
+    SetMapMode(dc,MM_ANISOTROPIC);
+    SetWindowExtEx(dc,wide?WIDE_W:WIDTH,wide?WIDE_H:HEIGHT,NULL);
+    SetViewportExtEx(dc,view_w,view_h,NULL);
+    SetViewportOrgEx(dc,view_x,view_y,NULL);
     label(dc,28,20,title,orange,L"RUGIR");
     label(dc,122,24,label_font,muted,client ? L"LIVE  /  WASAPI" : L"LIVE  /  WINMM");
     RECT name = {285,24,632,50};
@@ -327,7 +360,7 @@ static void draw(HDC dest) {
         DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
     draw_oval(dc);
-    SetViewportOrgEx(dc,0,52,NULL);
+    SetWindowOrgEx(dc,0,-52,NULL);
     int speed = read_state(&rpm), pedal = read_state(&throttle);
     swprintf(text,64,L"%d",speed);
     if (redline>=10000 || speed>=10000) label(dc,24,81,compact_digits,white,text);
@@ -335,7 +368,13 @@ static void draw(HDC dest) {
     label(dc,288,128,title,muted,L"RPM");
     swprintf(text,64,L"LIMIT   %d",redline);
     label(dc,510,128,label_font,muted,text);
-    if (read_state(&limiting)) label(dc,510,93,title,red,L"LIMITER");
+    double stats[TELEMETRY];
+    AcquireSRWLockShared(&dyno_lock);
+    memcpy(stats,telemetry,sizeof stats);
+    ReleaseSRWLockShared(&dyno_lock);
+    if (stats[9]) label(dc,510,93,label_font,orange,stats[9]==1?L"STOPPING":stats[9]==2?L"OFF   /   I":L"STARTING");
+    else if (stats[12]) label(dc,510,93,title,orange,L"LAUNCH");
+    else if (read_state(&limiting)) label(dc,510,93,title,red,L"LIMITER");
     for (int i=0; i<55; ++i) {
         COLORREF color = i>=50 ? red : orange;
         fill(dc,28+i*11,170,9,36,(i*redline < speed*55) ? color : track);
@@ -366,7 +405,7 @@ static void draw(HDC dest) {
     label(dc,28,307,label_font,white,text);
     fill(dc,195,313,437,7,track);
     fill(dc,195,313,437*power/100,7,RGB(80,209,183));
-    SetViewportOrgEx(dc,0,0,NULL);
+    SetWindowOrgEx(dc,0,0,NULL);
     label(dc,28,404,label_font,white,L"C / V   SOUND");
     label(dc,28,452,label_font,white,L"A   SHIFT MODE");
     label(dc,28,500,label_font,white,L"B   SPACE");
@@ -386,9 +425,20 @@ static void draw(HDC dest) {
     label(dc,28,598,label_font,muted,L"Shift   Clutch     N   Neutral");
     label(dc,270,598,label_font,quick ? orange : muted,quick ? L"K   QS ON" : L"K   QS OFF");
     label(dc,400,598,label_font,muted,L"- / +   Volume          Esc   Exit");
-    draw_mixer(dc);
+    if (wide || !read_state(&dyno_view)) draw_mixer(dc);
+    else draw_dyno(dc,stats,active,redline);
     draw_recorder(dc);
-    BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
+    if (wide) {
+        draw_controls(dc,stats);
+        int prev=SaveDC(dc);
+        SetWindowOrgEx(dc,660,0,NULL);
+        SetViewportOrgEx(dc,view_x+MulDiv(view_w,1060,WIDE_W),view_y,NULL);
+        SetViewportExtEx(dc,view_w*11/10,view_h*11/10,NULL);
+        draw_dyno(dc,stats,active,redline);
+        RestoreDC(dc,prev);
+    }
+    RestoreDC(dc,original);
+    BitBlt(dest,0,0,w,h,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
     DeleteDC(dc);
@@ -402,14 +452,33 @@ static LONG key_mask(WPARAM key) {
     case VK_SPACE: return 8;
     case VK_DOWN: return 16;
     case VK_SHIFT: return 32;
+    case 'Z': return 64;
     default: return 0;
     }
 }
 
+static int control_key(POINT p) {
+    static const char codes[]="IJZPFXOTU";
+    if (!wide || p.y<665 || p.y>=717 || p.x<28 || p.x>=1486 || (p.x-28)%162>=145) return 0;
+    return codes[(p.x-28)/162];
+}
+static bool launch_drag;
+
 static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
     switch (msg) {
+    case WM_SIZE: layout(LOWORD(data),HIWORD(data)); return 0;
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO *)data)->ptMinTrackSize=(POINT){860,560};
+        return 0;
     case WM_LBUTTONDOWN: {
         POINT point={(short)LOWORD(data),(short)HIWORD(data)};
+        point=logical(point);
+        int command=control_key(point);
+        if (command) {
+            if (command=='Z') {launch_drag=true;SetCapture(w);}
+            SendMessageW(w,WM_KEYDOWN,command,0);
+            return 0;
+        }
         if (PtInRect(&record_button,point)) {
             InterlockedExchange(&record_request,1);
             return 0;
@@ -430,27 +499,40 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         return 0;
     }
     case WM_MOUSEMOVE:
-        if (dragging>=0) adjust_fader(dragging,(short)LOWORD(data));
+        if (dragging>=0) adjust_fader(dragging,logical((POINT){(short)LOWORD(data),0}).x);
         return 0;
     case WM_LBUTTONUP:
-        if (dragging>=0) ReleaseCapture();
+        if (dragging>=0 || launch_drag) ReleaseCapture();
         dragging=-1;
         return 0;
     case WM_CAPTURECHANGED:
+        if (launch_drag) {InterlockedAnd(&keys,~64L);launch_drag=false;}
         dragging=-1;
         return 0;
     case WM_SETCURSOR: {
         POINT point;
-        if (LOWORD(data)==HTCLIENT && GetCursorPos(&point) && ScreenToClient(w,&point) &&
-            (tab_at(point)>=0 || choice_at(point)>=0 || fader_at(point)>=0 || PtInRect(&record_button,point))) {
-            SetCursor(LoadCursorW(NULL,MAKEINTRESOURCEW(32649)));
-            return TRUE;
+        if (LOWORD(data)==HTCLIENT && GetCursorPos(&point) && ScreenToClient(w,&point)) {
+            point=logical(point);
+            if (control_key(point) || tab_at(point)>=0 || choice_at(point)>=0 || fader_at(point)>=0 || PtInRect(&record_button,point)) {
+                SetCursor(LoadCursorW(NULL,MAKEINTRESOURCEW(32649)));
+                return TRUE;
+            }
         }
         break;
     }
     case WM_KEYDOWN:
         if (key==VK_ESCAPE) DestroyWindow(w);
-        else if (key==VK_HOME) reset_faders();
+        else if (key==VK_HOME) {reset_faders();plot_engine=-1;}
+        else if (key=='D' && !(data & (1L<<30))) {
+            if (wide) plot_engine=-1;
+            else InterlockedXor(&dyno_view,1);
+        }
+        else if (key=='U' && !(data & (1L<<30))) InterlockedXor(&orbit,1);
+        else if (key=='X' && !(data & (1L<<30))) InterlockedXor(&window_open,1);
+        else if (key=='O' && !(data & (1L<<30))) InterlockedXor(&bonnet,1);
+        else if (key=='T' && !(data & (1L<<30))) InterlockedXor(&street,1);
+        else if (dash_action(key) && (dash_action(key)>=6 || !(data & (1L<<30))))
+            InterlockedExchange(&action,dash_action(key));
         else if (key_mask(key)) InterlockedOr(&keys,key_mask(key));
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
         else if (key=='R' && !(data & (1L<<30))) InterlockedExchange(&record_request,1);
@@ -501,12 +583,19 @@ static DWORD WINAPI dashboard(void *unused) {
     wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
     wc.lpszClassName = L"RugirLive";
-    DWORD style = WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
-    RECT rect = {0,0,WIDTH,HEIGHT};
+    DWORD style = WS_OVERLAPPEDWINDOW;
+    RECT work;
+    SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+    int avail_w=work.right-work.left,avail_h=work.bottom-work.top;
+    double scale=fmin(1.20,fmin((avail_w-36.0)/WIDE_W,(avail_h-80.0)/WIDE_H));
+    bool big=scale*WIDE_W>=1270;
+    if (!big) scale=fmin(1.0,fmin((avail_w-36.0)/WIDTH,(avail_h-70.0)/HEIGHT));
+    RECT rect = {0,0,(LONG)((big?WIDE_W:WIDTH)*scale),(LONG)((big?WIDE_H:HEIGHT)*scale)};
     AdjustWindowRect(&rect,style,FALSE);
     if (RegisterClassW(&wc)) {
         panel = CreateWindowW(wc.lpszClassName,L"Rugir Live",style,
-            CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,
+            work.left+(avail_w-rect.right+rect.left)/2,work.top+(avail_h-rect.bottom+rect.top)/2,
+            rect.right-rect.left,rect.bottom-rect.top,
             NULL,NULL,wc.hInstance,NULL);
     }
     SetEvent(ready);
@@ -632,6 +721,7 @@ void rugir_live_oval(double x,double y,uint64_t lap) { (void)x; (void)y; (void)l
 void rugir_live_close(void) {}
 int32_t rugir_live_fader(uint64_t index) { (void)index; return 100; }
 void rugir_live_meter(const double *levels,size_t count) { (void)levels; (void)count; }
+int32_t rugir_live_panel(const double *v,size_t n) { (void)v; (void)n; return 0; }
 int32_t rugir_live_input(void) { return -1; }
 int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,
                          double speed, double plate, bool cut,

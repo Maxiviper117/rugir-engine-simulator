@@ -6,6 +6,7 @@ const LIVE_STEMS:u64=7
 // Covers the longest oval propagation path (under 343 m at 343 m/s).
 const HISTORY:u64=65536
 struct Stage {
+    ear:Observer,
     gain:Vec<f64>, target:Vec<f64>, stems:Vec<f64>,
     position:i32, room:i32, bay:f64, tail:f64, tunnel:f64, garage:f64, pass:f64,
     bore:Tunnel, garage_l:Vec<f64>, garage_r:Vec<f64>,
@@ -13,7 +14,7 @@ struct Stage {
 }
 
 fn open_air() -> Stage {
-    Stage {gain:Vec.filled(LIVE_STEMS,1.0),target:Vec.filled(LIVE_STEMS,1.0),
+    Stage {ear:observer(),gain:Vec.filled(LIVE_STEMS,1.0),target:Vec.filled(LIVE_STEMS,1.0),
         stems:Vec.filled(LIVE_FRAMES*2*LIVE_STEMS,0.0),
         position:0,room:0,bay:0.0,tail:0.0,tunnel:0.0,garage:0.0,pass:0.0,
         bore:new_tunnel(),
@@ -52,8 +53,9 @@ fn spatial(mut s:Stage,dry:(f64,f64),speed:f64,at:u64) -> (f64,f64) {
     if s.oval.filled<HISTORY {s.oval.filled+=1}
     s.cursor+=1
     s.valid+=1
-    let l=s.tunnel*reflected.0+s.garage*0.41*gl+s.pass*side.0
-    let r=s.tunnel*reflected.1+s.garage*0.41*gr+s.pass*side.1
+    let echo=roadside(mut s.ear,s.history,s.cursor-1,s.valid-1,speed)
+    let l=echo.0+s.tunnel*reflected.0+s.garage*0.41*gl+s.pass*side.0
+    let r=echo.1+s.tunnel*reflected.1+s.garage*0.41*gr+s.pass*side.1
     s.stems[at+12]=l
     s.stems[at+13]=r
     let direct=1.0-s.pass*s.gain[6]
@@ -90,8 +92,17 @@ fn soundstage(mut s:Stage,mut c:Cabin,frame:u64,d:Drive,exhaust:(f64,f64),
     let normal=1.0-s.bay-s.tail
     let nearby=s.bay*(2.7*intake+2.2*block+0.52*gears+0.25*tyres)+s.tail*0.07*intake
     let amount=0.21*s.bay+1.35*s.tail
-    spatial(mut s,(normal*common.0+nearby+amount*pipes.0,
-        normal*common.1+nearby+amount*pipes.1),d.velocity,at)
+    s.ear.opening=approach(s.ear.opening,s.ear.window)
+    s.ear.hood=approach(s.ear.hood,s.ear.bonnet)
+    let open=s.ear.opening*c.mix
+    let rear=clamp(-s.ear.engine/1.55,0.0,1.0)
+    let through=c.mix*(0.22*rear*intake+0.35*rear*block)
+    let hood=s.ear.hood*(1.0-c.mix)
+    let close=through+hood*(1.1*intake+1.6*block)
+    let l=normal*common.0+nearby+amount*pipes.0+close+open*(0.5*pipes.0+0.3*intake)
+    let r=normal*common.1+nearby+amount*pipes.1+close+open*(0.26*pipes.1+0.18*intake)
+    let stereo=moving_pair(mut s.ear,s.cursor,s.valid,(l,r),intake,block,pipes,0.22*(gears+axle+tyres))
+    spatial(mut s,stereo,d.velocity,at)
 }
 
 test "tunnel reflections arrive separately and diffuse into a fading tail" {

@@ -1,8 +1,8 @@
 namespace rugir.coupled
 
 // One-degree closed-valve reference cycle. Split motoring and combustion
-// pressure so fuel cuts retain compression work. The road model supplies
-// mean torque, only the alternating part drives crank vibration.
+// pressure so fuel cuts retain compression work. Expansion drives the
+// flywheel while the alternating part also excites crank vibration.
 struct LiveCycle {
     motored:Vec<f64>, fired:Vec<f64>, lever:Vec<f64>,
     firing_error:f64, fuel:Vec<f64>, timing:Vec<f64>, variation:Vec<f64>,
@@ -106,9 +106,11 @@ fn cam_drive(mut c:LiveCycle,spring:f64,angle:f64) -> f64 {
 fn warm_exhaust(mut motor:LiveEngine) {
     let wall=motor.cycle.heat
     let gas=motor.cycle.gas
-    let target=(0.65*motor.manifold+0.35*motor.road.load)*shift_power(motor.road)
-    let heat=wall+(target-wall)*(if target>wall {0.009} else {0.002})
-    let hot=gas+(target-gas)*(if target>gas {0.047} else {0.018})
+    let target=if motor.unit.start.state==.Running {
+        (0.65*motor.manifold+0.35*motor.road.load)*shift_power(motor.road)
+    } else {0.0}
+    let heat=if motor.unit.start.cold_request {0.0} else {wall+(target-wall)*(if target>wall {0.009} else {0.002})}
+    let hot=if motor.unit.start.cold_request {0.0} else {gas+(target-gas)*(if target>gas {0.047} else {0.018})}
     motor.cycle.heat=heat
     motor.cycle.gas=hot
     let scale=std.f64.sqrt((0.80+0.16*wall+0.10*gas)/(0.80+0.16*heat+0.10*hot))

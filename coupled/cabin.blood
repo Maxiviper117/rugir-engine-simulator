@@ -64,6 +64,8 @@ test "cockpit switches under load without affecting the car and follows engine s
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let e=s.engines[s.active]
         let reference=tuned_live(e,.Gtr,voice_for("p60"))
+        let headers=std.json.decode<Vec<HeaderSpec>>(std.sys.Fs.read_text("examples/live/collectors.json")?)?
+        install_headers(mut reference,e,"p60",headers)
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         let dry=Vec.filled(LIVE_FRAMES*2,0.0)
         let difference=0.0

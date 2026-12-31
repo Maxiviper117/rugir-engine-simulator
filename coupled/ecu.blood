@@ -1,0 +1,44 @@
+namespace rugir.coupled
+
+// Estimated control maps. The hard limit and release band always come
+// from the engine file. Sport opens the bypass earlier under load.
+@derive(Copy)
+struct Map {
+    softness:f64, shift_retard:f64, hang:f64, bypass:f64, launch:f64
+}
+
+fn ecu_map(v:Vehicle,n:u64) -> Map {
+    if v==.Mt10 {return Map {softness:0.24,shift_retard:5.0,hang:0.00065,bypass:0.54,launch:0.55}}
+    if v==.Gtr {return Map {softness:0.17,shift_retard:12.0,hang:0.00077,bypass:0.44,launch:0.57}}
+    if v==.M3 {return Map {softness:0.37,shift_retard:6.0,hang:0.00043,bypass:0.68,launch:0.49}}
+    if v==.Gallardo {return Map {softness:0.31,shift_retard:9.0,hang:0.00048,bypass:0.76,launch:0.51}}
+    if v==.Lfa {return Map {softness:0.3,shift_retard:8.0,hang:0.00053,bypass:0.35,launch:0.50}}
+    let size=clamp(n.to_f64()/12.0,0.0,1.0)
+    Map {softness:0.41-0.08*size,shift_retard:5.0+3.0*size,hang:0.00041+0.00014*size,
+        bypass:0.68-0.06*size,launch:0.45+0.06*size}
+}
+
+struct Ecu {
+    map:Map, sport:bool, fault:bool, launch:bool, advance:f64, ratio:f64, extra:f64,
+    trim:f64, retard:f64, last:f64
+}
+
+fn controller(v:Vehicle,n:u64) -> Ecu {
+    Ecu {map:ecu_map(v,n),sport:false,fault:false,launch:false,advance:0.0,
+        ratio:14.7,trim:0.0,extra:0.0,retard:0.0,last:0.0}
+}
+
+fn control_burn(mut u:Ecu,r:Rev,d:Drive,e:Engine,cut:f64) {
+    let speed=r.rpm/e.redline_rpm
+    let shift=d.shift>0.0 && d.quick!=.Down
+    let late=if u.sport {9.0} else {4.0}
+    let target=if shift {u.map.shift_retard} else {late*4.0*cut*(1.0-cut)}
+    u.retard+=0.003*(target-u.retard)
+    u.advance=u.trim+clamp(7.0*(speed-0.66)+3.5*(1.0-r.plate)-u.retard,-15.0,5.0)
+    // Accelerating airflow entrains a finite extra dose. Meter it
+    // separately from wall film, which is consumed on a hot lift.
+    u.extra=clamp(0.99972*u.extra+0.14*std.num.max(0.0,r.plate-u.last),0.0,0.09)
+    u.last=r.plate
+    let mixture=14.7+(e.combustion.air_fuel_ratio-14.7)*r.plate
+    u.ratio=if cut>=0.999 || shift_power(d)==0.0 {0.0} else {mixture/((1.0+u.extra)*(1.0-cut))}
+}

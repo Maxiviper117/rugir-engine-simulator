@@ -45,6 +45,7 @@ test "driveshaft backlash, tyre saturation and clutch dump produce finite slip" 
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
         let d=parked(.Gtr)
+        let bench=power_input(d.vehicle,e.cylinders.len())
         let r=idle()
         d.gear=1
         r.rpm=7300.0
@@ -52,7 +53,7 @@ test "driveshaft backlash, tyre saturation and clutch dump produce finite slip" 
         clutch_pedal(mut d,false)
         let spin=0.0
         for i in 0..48000 {
-            advance_drive(mut r,mut d,e,0.0,0.004)
+            advance_drive(mut r,mut d,e,0.0,0.004,mut bench)
             spin=std.num.max(spin,d.axle.spin)
             assert bounded(d.axle.twist,-0.4,0.4)
         }

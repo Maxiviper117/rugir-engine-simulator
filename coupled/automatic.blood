@@ -120,6 +120,7 @@ test "automatic driving launches, accelerates through gears and returns to first
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
         let d=parked(.Gtr)
+        let bench=power_input(d.vehicle,e.cylinders.len())
         let r=idle()
         let mode=manual_shifts()
         for block in 0..1550 {
@@ -128,7 +129,7 @@ test "automatic driving launches, accelerates through gears and returns to first
             let pedal=shift_controls(mut mode,mut d,true,input,e.redline_rpm)
             if block<800 {assert d.gear>=before}
             else {assert d.gear<=before}
-            for i in 0..LIVE_FRAMES {advance_drive(mut r,mut d,e,pedal,0.003997)}
+            for i in 0..LIVE_FRAMES {advance_drive(mut r,mut d,e,pedal,0.003997,mut bench)}
             assert d.blocked==0.0 && !r.cut
             if block==799 {assert d.gear>=3 && d.velocity>35.0}
         }

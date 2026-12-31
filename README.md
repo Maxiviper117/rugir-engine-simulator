@@ -15,6 +15,31 @@ blood build --release --opt 3 -o rugir.exe
 .\rugir.exe live
 ```
 
+The resizable Windows dashboard opens with the driver controls, mixer and dyno side by side when they fit. Maximize it or drag a corner to scale the instruments. In the compact layout, **D** switches the right panel between mixer and dyno. In the wide layout, **D** clears the plot. The bottom buttons in the wide layout work with the mouse as well as the keyboard.
+
+### Starting, tuning and listening
+
+Live mode starts warm in neutral. For a cold pull, press **J** while stationary in neutral, wait for the starter to catch, press **A** and hold **W**. To hear the same engine from outside as you move around it, press **U**. All nine presets keep wind off.
+
+| Key | Control |
+| --- | --- |
+| I | Switch ignition off or restart, stationary in neutral |
+| J | Coast to a stop and crank cold, stationary in neutral |
+| Z | Hold with throttle in neutral or with the clutch held in first for the launch limiter. Release the clutch to launch. |
+| P | Toggle earlier exhaust bypass opening and more spark retard on lift |
+| F | Toggle a persistent ignition fault on the first cylinder in firing order |
+| H | With the dyno visible in neutral, toggle RPM hold at the current speed (at least 1,800 RPM on the presets) |
+| Page Up / Page Down | Adjust dyno brake by 5 percentage points or hold target by 250 RPM |
+| Comma / period | With the dyno visible, retard or advance spark by 1° within ±10° |
+| X | Open or close the window in cockpit view |
+| O | Open or close the bonnet for a closer engine sound outside |
+| T | Toggle reflections from a roadside barrier and passing buildings |
+| U | Toggle a moving listener circling the car every nine seconds |
+
+**Dyno pull.** Stay in manual neutral. Press **H**, raise the target with **Page Up**, then hold **W**. The brake absorbs excess torque. It cannot raise RPM with the throttle closed. Shift into gear or hide the dyno to release the brake. **Home** resets faders and clears the plot. **P**, **F** and spark trim belong to the selected preset.
+
+The plot samples estimated crank torque (Nm) and mechanical horsepower against RPM. The pressure trace spans 720° for the first cylinder, starting at compression BDC. Adjacent bars show recent peak cylinder pressures in array order. The scrolling spectrum tracks harmonics of crank rotation from 1× at the bottom to 12× at the top. MAP is estimated plenum pressure in kPa. EGT and AFR are model estimates. A zero AFR display means fuel cut or engine off. Readings include transients and drivetrain load, so use steady pulls for comparisons.
+
 ### Switch engines while driving
 
 Click a dashboard button or press its shortcut key. The default launch starts on the V12. You can still pass an engine JSON file to start with a particular engine.
@@ -155,9 +180,13 @@ With the automatic clutch, shifts at speed take about 0.16 seconds in the GTR an
 
 Hold **W** in neutral or stay in a manual gear to hear the live rev limiter. When **LIMITER** lights up, Rugir starts skipping individual firings. At `redline_rpm` it cuts all new charges. As RPM falls, a few cylinders resume firing before full power returns at `redline_rpm` minus `crankshaft.limiter_hysteresis_rpm`. Skipped cylinders still compress and pump air. The bounce rate depends on crank inertia, friction and load. This is a shared simulation of limiter behavior, with no factory ECU calibration.
 
-Live mode uses a 950 RPM idle governor (1,000 RPM on the Gallardo and 1,300 RPM on the MT-10), an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
+Live mode integrates individual combustion pressure against crank leverage. An angle-based filter feeds this work back into the flywheel, calibrated by each preset's torque envelope. Cutting a cylinder changes both the exhaust and the acceleration. Idle targets are 950 RPM, 1,000 on the Gallardo and 1,300 on the MT-10. The cold governor settles as the engine warms. Dynamic valve timing, port filling, spark maps, idle behavior and hardware resonances are illustrative estimates.
 
-By default each bank has its own collector, silencer, bypass valve and acoustic delays. The two virtual microphones hear both outlets with different travel times and levels. Intake and mechanical sound are shared. Adjust each bank's `microphone_distance_m` and `pan` in the v2 engine JSON to change the stereo image. The bypass responds to throttle and RPM. Its timing and the resonances are approximations tuned by ear.
+The live model estimates separate throttle volumes on the M3, GTR, LFA and MT-10. It models cam drive slack, piston reversal, bearing loads, mount motion, clutch chatter, gear mesh and torque reversals. The GTR retains its dedicated straight-cut transmission. The observer uses front, mid and rear placements, with the generic V8 as an example of a rear engine. These positions and the moving listener paths are approximations.
+
+Blood renders the simulation and instruments in real time and generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
+
+Each bank has separate collectors, silencer, bypass valve and acoustic delays. [Live secondary headers](examples/live/collectors.json) optionally group primaries into branches before the final collector. Group IDs are zero-based, consecutive and ordered like the engine's cylinder array. Each group must stay inside one bank. Set `secondary_mm` and `diameter_mm` for the branch pipes, or omit a preset for a direct collector such as the Gallardo's five-into-one per bank. Restart after editing. Returning pressure during valve overlap affects the next charge. Filtering approximates catalyst and port losses. High-amplitude waves incur extra dissipation. The two virtual microphones hear both outlets with different travel times and levels. Intake and mechanical sound are shared. Adjust each bank's `microphone_distance_m` and `pan` in the v2 engine JSON to change the stereo image. The bypass responds to throttle and RPM. Its timing and the resonances are approximations tuned by ear.
 
 For comparison, append `--crossover` to the live command on two-bank engines. This enables a simplified low-frequency balance pipe between banks. Omit it to keep the V12 exhausts independent.
 

@@ -17,6 +17,8 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
     let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo"]
+    let config=std.sys.Fs.read_text("examples/live/collectors.json") ?? "[]"
+    let headers=std.json.decode<Vec<HeaderSpec>>(config) ?? []
     let engines:Vec<Engine>=[]
     let motors:Vec<LiveEngine>=[]
     let slots:Vec<u64>=[]
@@ -51,6 +53,7 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
             else if name=="p60" {.Gtr} else if name=="mt10" {.Mt10}
             else if name=="gallardo" {.Gallardo} else {.Standard}
         let motor=if custom {start_live(e,vehicle)} else {tuned_live(e,vehicle,voice_for(name))}
+        install_headers(mut motor,e,name,headers)
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
         engines.push(move e)
@@ -88,6 +91,10 @@ fn switch_to(mut s:Selector, next:u64) {
         s.motors[next].stage.gain[i]=s.motors[next].stage.target[i]
     }
     s.motors[next].stage.valid=0
+    s.motors[next].stage.ear.phase=s.motors[s.active].stage.ear.phase
+    s.motors[next].stage.ear.metres=s.motors[s.active].stage.ear.metres
+    s.motors[next].unit.dyno=released()
+    s.motors[next].unit.ecu.launch=false
     // The distant listener can still be hearing the previous engine for
     // over a second. Carry over the delay line, but reset tunnel feedback.
     s.motors[next].stage.oval=s.motors[s.active].stage.oval
@@ -98,6 +105,7 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].stage.bore.travel=s.motors[s.active].stage.bore.travel
     s.motors[next].stage.room=s.motors[s.active].stage.room
     s.motors[next].stage.pass=s.motors[s.active].stage.pass
+    s.motors[next].parts=hardware(s.engines[next])
     s.motors[next].line=quiet_driveline()
     s.motors[next].whine=quiet_gears()
     s.motors[next].road=d
@@ -105,6 +113,16 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].manifold=s.motors[s.active].manifold
     // Stored wall heat belongs to the engine, but an old shift or lift
     // must not release its remaining fuel after a later switch back.
+    let warmth=s.motors[next].unit.start.warm
+    s.motors[next].unit.start=running()
+    s.motors[next].unit.start.warm=warmth
+    s.motors[next].unit.ecu.last=shaft.plate
+    s.motors[next].unit.ecu.extra=0.0
+    s.motors[next].unit.ecu.retard=0.0
+    s.motors[next].unit.indicated=0.0
+    s.motors[next].unit.brake=0.0
+    s.motors[next].unit.instant=0.0
+    for i in 0..s.motors[next].unit.share.len() {s.motors[next].unit.share[i]=0.0}
     s.motors[next].cycle.firing_error=0.0
     s.motors[next].cycle.restart=0.0
     s.motors[next].cycle.deposits=0.0
@@ -136,7 +154,9 @@ fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     set_scene(mut s.motors[a].stage,position,room)
     s.motors[a].cabin.inside=cockpit
     let rpm=s.motors[a].shaft.rpm
-    let pedal=drive_input(mut s.gearbox,mut s.motors[a].road,automatic,input%100,s.engines[a].redline_rpm,rpm)
+    let pedal=if s.motors[a].unit.start.state==.Running {
+        drive_input(mut s.gearbox,mut s.motors[a].road,automatic,input%100,s.engines[a].redline_rpm,rpm)
+    } else {0.0}
     // Honor a gear tap in the same input block as pedal release.
     if !held {clutch_pedal(mut s.motors[a].road,false)}
     live_block(s.engines[a],mut s.motors[a],pedal,mut pcm)
@@ -184,6 +204,10 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
             let level=LiveHost.fader(i).to_u64().to_f64()/100.0
             for j in 0..s.motors.len() {s.motors[j].stage.target[i]=level}
         }
+        let a=s.active
+        instrument_readings(mut s.motors[a],s.engines[a])
+        let action=LiveHost.panel(s.motors[a].panel.data.view_of())
+        hardware_input(mut s.motors[a],s.engines[a].redline_rpm,action)
         selected_block(mut s,input,mut pcm)
         if s.motors[s.active].stage.room==3 {
             let oval=s.motors[s.active].stage.oval

@@ -1,0 +1,76 @@
+namespace rugir.coupled
+
+// Vehicle coordinates in metres. Positive x points towards the nose.
+// Four independent source histories retain the two exhaust channels.
+const NEAR_SAMPLES:u64=2048
+struct Observer {
+    engine:f64, window:bool, bonnet:bool, street:bool, orbit:bool,
+    opening:f64, hood:f64, wall:f64, moving:f64, phase:f64, metres:f64,
+    buffer:Vec<f64>, reflected:f64, left:f64, right:f64
+}
+
+fn observer() -> Observer {
+    Observer {engine:1.1,window:false,bonnet:false,street:false,orbit:false,
+        opening:0.0,hood:0.0,wall:0.0,moving:0.0,phase:0.0,metres:0.0,
+        buffer:Vec.filled(4*NEAR_SAMPLES,0.0),reflected:0.0,left:0.0,right:0.0}
+}
+
+fn source_position(v:Vehicle,n:u64) -> f64 {
+    if v==.Mt10 {return 0.15}
+    if v==.Gallardo || n==12 {return -0.95}
+    // The generic eight is an illustrative rear-engine installation.
+    if v==.Standard && n==8 {return -1.55}
+    1.1
+}
+
+// Sample a moving receiver at the acoustic propagation time. Changing
+// path length supplies the Doppler shift without changing engine pitch.
+fn moving_pair(mut o:Observer,at:u64,valid:u64,dry:(f64,f64),air:f64,block:f64,
+    pipes:(f64,f64),transmission:f64) -> (f64,f64) {
+    let cursor=at%NEAR_SAMPLES
+    o.buffer[cursor]=air
+    o.buffer[cursor+NEAR_SAMPLES]=block
+    o.buffer[cursor+2*NEAR_SAMPLES]=pipes.0
+    o.buffer[cursor+3*NEAR_SAMPLES]=pipes.1
+    o.moving=approach(o.moving,o.orbit)
+    if o.moving<0.000001 {return dry}
+    o.phase+=2.0*PI/(9.0*LIVE_RATE)
+    if o.phase>=2.0*PI {o.phase-=2.0*PI}
+    let x=3.4*std.f64.cos(o.phase)
+    let y=2.6*std.f64.sin(o.phase)
+    let left=0.0
+    let right=0.0
+    for i in 0..4 {
+        let dx=x-(if i==0 {o.engine+0.26} else if i==1 {o.engine} else {-1.94})
+        let dy=y-(if i==0 {0.3} else if i==1 {0.0} else if i==2 {-0.58} else {0.58})
+        let dz=if i==0 {0.36} else if i==1 {0.65} else {0.95}
+        let distance=std.f64.sqrt(dx*dx+dy*dy+dz*dz)
+        let delay=distance*LIVE_RATE/343.0
+        if valid.to_f64()>=delay {
+            let whole=std.f64.floor(delay)
+            let base=i*NEAR_SAMPLES
+            let k=cursor+NEAR_SAMPLES-whole.to_u64()
+            let a=o.buffer[base+k%NEAR_SAMPLES]
+            let b=o.buffer[base+(k-1)%NEAR_SAMPLES]
+            let pan=0.65*(x*dy-y*dx)/(3.4*distance)
+            let wave=(a+(b-a)*(delay-whole))*(if i==0 {2.8} else if i==1 {2.2} else {0.83})/distance
+            left+=wave*(1.0-pan)
+            right+=wave*(1.0+pan)
+        }
+    }
+    (dry.0+o.moving*(left+transmission-dry.0),dry.1+o.moving*(right+transmission-dry.1))
+}
+
+// Roadside barrier and repeating facades. Length and gain change as
+// the listener passes each gap. Only existing sound enters the paths.
+fn roadside(mut o:Observer,history:Vec<f64>,at:u64,valid:u64,speed:f64) -> (f64,f64) {
+    o.wall=approach(o.wall,o.street)
+    o.metres+=speed/LIVE_RATE
+    if o.metres>=84.0 {o.metres-=84.0}
+    if o.wall<0.000001 {return (0.0,0.0)}
+    let face=clamp((31.0-std.f64.abs(o.metres-42.0))/6.0,0.0,1.0)
+    let barrier=wall_tap(history,at,valid,860.0+65.0*std.f64.sin(o.metres*PI/14.0))
+    let building=wall_tap(history,at,valid,3280.0+540.0*std.f64.cos(o.metres*PI/42.0))
+    o.reflected+=0.23*(building-o.reflected)
+    (o.wall*(0.18*barrier+0.06*face*o.reflected),o.wall*(0.07*barrier+0.26*face*o.reflected))
+}

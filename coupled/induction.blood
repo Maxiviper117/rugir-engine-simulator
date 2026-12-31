@@ -77,8 +77,11 @@ fn port_sample(a:Induction,base:u64,delay:f64) -> f64 {
         +a.waves[base+(k+RUNNER_SLOTS-1)%RUNNER_SLOTS]*(delay-whole)
 }
 
-fn runner(mut a:Induction,i:u64,phase:f64,valve:Valve) -> f64 {
-    let lift=valve_area(valve,phase)/(area(0.001*valve.diameter_mm)*valve.count.to_f64())
+fn port_lift(valve:Valve,phase:f64) -> f64 {
+    valve_area(valve,phase)/(area(0.001*valve.diameter_mm)*valve.count.to_f64())
+}
+
+fn runner_pulse(mut a:Induction,i:u64,lift:f64,pressure:f64) -> f64 {
     let length=a.voice.long_mm+a.opening*(a.voice.short_mm-a.voice.long_mm)
     let delay=clamp(a.lengths[i]*length,2.0,510.0)
     let base=i*RUNNER_SLOTS
@@ -87,7 +90,7 @@ fn runner(mut a:Induction,i:u64,phase:f64,valve:Valve) -> f64 {
     a.lift_sum[i]+=lift
     a.spring+=lift*lift
     // Pressure inversion at the open end. An open valve damps the return.
-    let pulse=lift*(0.25+0.75*a.pressure)-(0.71-0.36*lift)*echo
+    let pulse=lift*(0.25+0.75*pressure)-(0.71-0.36*lift)*echo
     a.waves[base+a.cursor]=pulse
     let mouth=port_sample(a,base,clamp(0.5*delay+a.port_delay[i],1.0,510.0))
     0.45*(pulse+0.4*echo)+0.55*mouth
@@ -123,8 +126,8 @@ test "intake flow opens the short runners and port echoes stay separate" {
         let energy=0.0
         for i in 0..300 {
             let phase=if i==0 {e.intake_valve.open_deg+100.0} else {0.0}
-            let x=runner(mut a,0,phase,e.intake_valve)
-            assert runner(mut a,1,0.0,e.intake_valve)==0.0
+            let x=runner_pulse(mut a,0,port_lift(e.intake_valve,phase),a.pressure)
+            assert runner_pulse(mut a,1,port_lift(e.intake_valve,0.0),a.pressure)==0.0
             if i>0 {energy+=x*x}
             let _mix=induction_sound(mut a,x,1.0,1.0)
         }
@@ -137,7 +140,7 @@ test "port reflections change only the next trapped charge of that cylinder" {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
         let a=airbox(e,base_voice())
         for i in 0..240 {
-            let _pulse=runner(mut a,0,e.intake_valve.open_deg+105.0,e.intake_valve)
+            let _pulse=runner_pulse(mut a,0,port_lift(e.intake_valve,e.intake_valve.open_deg+105.0),a.pressure)
             let _mix=induction_sound(mut a,0.0,0.0,0.0)
         }
         let filled=port_fill(mut a,0)

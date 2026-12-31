@@ -169,7 +169,7 @@ fn mt10_torque(rpm:f64) -> f64 {
 
 // The road model integrates mean torque. The cylinder model delivers the
 // same fraction as whole firing events, retaining compression on skips.
-fn firing_fraction(mut r:Rev,e:Engine,torque:f64,loss:f64) -> f64 {
+fn firing_fraction(mut r:Rev,e:Engine,torque:f64,loss:f64,softness:f64) -> f64 {
     let gap=e.redline_rpm-r.rpm
     let band=e.crankshaft.limiter_hysteresis_rpm
     if gap<=0.0 {
@@ -186,13 +186,18 @@ fn firing_fraction(mut r:Rev,e:Engine,torque:f64,loss:f64) -> f64 {
     // custom engine with a very wide hysteresis band.
     let width=std.num.min(band,0.035*e.redline_rpm)
     if gap>=width {return 1.0}
-    1.0-0.35*(1.0-gap/width)*r.plate
+    1.0-softness*(1.0-gap/width)*r.plate
 }
 
 // Integrate crank and vehicle separately, then apply the torque that would
 // synchronize their speeds in one step, capped by clutch and tyre grip.
-fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
+fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerUnit) {
     let dt=1.0/LIVE_RATE
+    if p.start.state!=.Running {
+        start_step(mut p.start,mut r,e,idle_rpm(d.vehicle),p.indicated*p.calibration)
+        p.brake*=0.998
+        return
+    }
     d.shift=std.num.max(0.0,d.shift-dt)
     if d.shift==0.0 {d.quick=.Off}
     d.blocked=std.num.max(0.0,d.blocked-dt)
@@ -205,7 +210,8 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let blip=d.quick==.Down && d.shift>0.20*d.duration
     let request=if blip {clamp((sync-r.rpm)/650.0,0.0,1.0)}
         else if matching {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
-    let response=if d.quick==.Down {0.003} else if matching && request<r.plate {0.0025} else {0.00055}
+    let response=if d.quick==.Down {0.003} else if matching && request<r.plate {0.0025}
+        else if request<r.plate {p.ecu.map.hang} else {0.00055}
     r.plate+=(request-r.plate)*response
     let speed=r.rpm*PI/30.0
     let loss=e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*speed
@@ -220,7 +226,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
         .Mt10 => mt10_torque(r.rpm)+loss,
         .Standard => 1160000.0*swept/(4.0*PI)*(1.0-0.85*x*x)
     }
-    let idle_speed=idle_rpm(d.vehicle)
+    let idle_speed=idle_target(mut p.start,idle_rpm(d.vehicle),d.load)
     let coast=clamp((r.rpm-idle_speed)/350.0,0.0,1.0)
     let governor=(1.0-coast)*loss
     // The MT-10 includes a 75 kg rider on the 212 kg bike.
@@ -230,8 +236,21 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     // Approximate AWD as one driven axle with the full normal load.
     let traction=vehicle_mass*9.81*1.2
     let grip=if d.vehicle==.Gallardo {traction} else {traction*0.58/(1.0-1.2*0.18)}
-    r.firing=firing_fraction(mut r,e,torque,loss)
+    r.firing=firing_fraction(mut r,e,torque,loss,p.ecu.map.softness)
+    if p.ecu.launch && (k==0.0 || d.clutch==.Open) {
+        let target=p.ecu.map.launch*e.redline_rpm
+        r.firing=std.num.min(r.firing,clamp((target-r.rpm)/190.0,0.0,1.0))
+    }
     let drive=r.firing*shift_power(d)*(r.plate*torque+(1.0-r.plate)*governor)
+    if p.coupled {
+        // Fuel cuts and shift ramps already act on the charge. Only
+        // bound residual work at a hard cut and during clutch unloading.
+        let work=clamp(p.indicated*p.calibration,0.0,1.65)
+        drive=torque*work+(1.0-r.plate)*governor
+        if r.cut {drive=std.num.min(drive,r.firing*torque)}
+        if p.ecu.launch && k==0.0 {drive=std.num.min(drive,r.firing*torque)}
+        if d.quick==.Up {drive=std.num.min(drive,shift_power(d)*torque)}
+    }
     // Four-stroke pumping work per revolution, increasing with piston
     // speed and throttle restriction. Preserve the free-rev coast curve.
     let coupled_drag=k>0.0 && !clutch_open(d) && !between_gears(d)
@@ -246,6 +265,10 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
         drive=std.num.min(drive,drag+grip/(k*EFFICIENCY))
     }
     let inertia=e.crankshaft.inertia_kg_m2
+    p.brake+=0.00065*(drive-drag-p.brake)
+    let resistance=0.0
+    if d.gear==0 {resistance=absorber(mut p.dyno,r.rpm,std.num.max(1.0,torque-loss));drag+=resistance}
+    else {p.dyno=released()}
     let omega=speed+(drive-drag)*dt/inertia
 
     let hub_inertia=if bike {0.28} else {1.2}
@@ -290,7 +313,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     r.angle=wrap(r.angle+r.rpm*6.0/LIVE_RATE)
     // Positive shaft torque delivered to the wheels, relative to the
     // available full-throttle torque. Filter out clutch engagement spikes.
-    let load=clamp(clutch/std.num.max(1.0,torque-loss),0.0,r.plate)
+    let load=clamp((clutch+resistance)/std.num.max(1.0,torque-loss),0.0,r.plate)
     d.load+=0.0008*(load-d.load)
 }
 
@@ -302,6 +325,7 @@ test "every live preset can hold redline, recover and leave the limiter on lift"
         for i in 0..s.engines.len() {
             let e=s.engines[i]
             let d=parked(s.motors[i].road.vehicle)
+            let bench=power_input(d.vehicle,e.cylinders.len())
             let r=idle()
             let resume=e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm
             r.rpm=resume
@@ -310,7 +334,7 @@ test "every live preset can hold redline, recover and leave the limiter on lift"
             let partial=false
             for j in 0..28800 {
                 let before=r.rpm
-                advance_drive(mut r,mut d,e,1.0,s.motors[i].swept)
+                advance_drive(mut r,mut d,e,1.0,s.motors[i].swept,mut bench)
                 assert bounded(r.rpm,resume-1.0,e.redline_rpm+1.0)
                 assert bounded(r.firing,0.0,1.0)
                 if before>=e.redline_rpm {
@@ -324,7 +348,7 @@ test "every live preset can hold redline, recover and leave the limiter on lift"
                 } else {assert r.firing<1.0}
             }
             assert hits>=2 && partial
-            for j in 0..12000 {advance_drive(mut r,mut d,e,0.0,s.motors[i].swept)}
+            for j in 0..12000 {advance_drive(mut r,mut d,e,0.0,s.motors[i].swept,mut bench)}
             assert r.rpm<resume && !r.cut && r.firing==1.0
         }
     }
@@ -334,6 +358,7 @@ test "manual clutch disconnects both drive and engine braking, then ramps torque
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
         let d=parked(.Standard)
+        let bench=power_input(d.vehicle,e.cylinders.len())
         let r=idle()
         let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*e.cylinders.len().to_f64()
         d.gear=2
@@ -343,17 +368,17 @@ test "manual clutch disconnects both drive and engine braking, then ramps torque
         select_gear(mut d,2,e.redline_rpm)
         assert d.gear==2 && d.blocked>0.0
         let before=r.rpm
-        for i in 0..4800 {advance_drive(mut r,mut d,e,0.0,swept)}
+        for i in 0..4800 {advance_drive(mut r,mut d,e,0.0,swept,mut bench)}
         assert d.transmitted_nm==0.0 && r.rpm<before && d.velocity<30.0
         select_gear(mut d,1,e.redline_rpm)
         assert d.gear==3 && d.shift==0.0 && d.blocked==0.0
         let coast=r.rpm
-        for i in 0..4800 {advance_drive(mut r,mut d,e,1.0,swept)}
+        for i in 0..4800 {advance_drive(mut r,mut d,e,1.0,swept,mut bench)}
         assert r.rpm>coast && d.transmitted_nm==0.0
         clutch_pedal(mut d,false)
-        advance_drive(mut r,mut d,e,1.0,swept)
+        advance_drive(mut r,mut d,e,1.0,swept,mut bench)
         assert bounded(d.transmitted_nm,0.001,0.2)
-        for i in 0..7200 {advance_drive(mut r,mut d,e,1.0,swept)}
+        for i in 0..7200 {advance_drive(mut r,mut d,e,1.0,swept,mut bench)}
         assert d.clutch==.Auto && d.transmitted_nm>100.0
         select_gear(mut d,1,e.redline_rpm)
         assert d.shift==0.26
@@ -364,19 +389,20 @@ test "six-speed launch, upshifts, rev matching, neutral and braking" {
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
         let d=parked(.Standard)
+        let bench=power_input(d.vehicle,e.cylinders.len())
         let r=idle()
         let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*e.cylinders.len().to_f64()
         let pedal=controls(mut d,12,e.redline_rpm)
         assert d.gear==1 && pedal==1.0
-        for i in 0..144000 {advance_drive(mut r,mut d,e,pedal,swept)}
+        for i in 0..144000 {advance_drive(mut r,mut d,e,pedal,swept,mut bench)}
         assert bounded(d.velocity,15.0,24.0) && d.load>0.8
         let before=r.rpm
         select_gear(mut d,1,e.redline_rpm)
-        for i in 0..4800 {advance_drive(mut r,mut d,e,pedal,swept)}
+        for i in 0..4800 {advance_drive(mut r,mut d,e,pedal,swept,mut bench)}
         assert d.load<0.1 && r.rpm<before
-        for i in 0..12000 {advance_drive(mut r,mut d,e,pedal,swept)}
+        for i in 0..12000 {advance_drive(mut r,mut d,e,pedal,swept,mut bench)}
         assert d.gear==2 && r.rpm<before && d.load>0.7
-        for i in 0..96000 {advance_drive(mut r,mut d,e,pedal,swept)}
+        for i in 0..96000 {advance_drive(mut r,mut d,e,pedal,swept,mut bench)}
         select_gear(mut d,2,e.redline_rpm)
         assert d.gear==2 && d.blocked>0.0
         select_gear(mut d,3,e.redline_rpm)
@@ -384,21 +410,21 @@ test "six-speed launch, upshifts, rev matching, neutral and braking" {
         select_gear(mut d,1,e.redline_rpm)
         assert d.gear==2
         for g in 3..7 {
-            for i in 0..24000 {advance_drive(mut r,mut d,e,pedal,swept)}
+            for i in 0..24000 {advance_drive(mut r,mut d,e,pedal,swept,mut bench)}
             select_gear(mut d,1,e.redline_rpm)
             assert d.gear==g
         }
-        for i in 0..24000 {advance_drive(mut r,mut d,e,0.0,swept)}
+        for i in 0..24000 {advance_drive(mut r,mut d,e,0.0,swept,mut bench)}
         select_gear(mut d,1,e.redline_rpm)
         assert d.gear==6
         let sixth=r.rpm
         let rolling=d.velocity
         select_gear(mut d,2,e.redline_rpm)
-        for i in 0..24000 {advance_drive(mut r,mut d,e,0.0,swept)}
+        for i in 0..24000 {advance_drive(mut r,mut d,e,0.0,swept,mut bench)}
         assert d.gear==5 && r.rpm>sixth && d.velocity<rolling
         let brake=controls(mut d,4,e.redline_rpm)
         assert d.braking && brake==0.0
-        for i in 0..288000 {advance_drive(mut r,mut d,e,brake,swept)}
+        for i in 0..288000 {advance_drive(mut r,mut d,e,brake,swept,mut bench)}
         assert d.velocity==0.0 && r.rpm<951.0 && d.load<0.001
     }
 }

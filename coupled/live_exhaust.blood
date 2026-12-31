@@ -76,8 +76,9 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
     let _mix=advance_waveguide(e,mut motor.pipes,motor.sources,LIVE_RATE)
     let r=motor.shaft
     let speed=r.rpm/e.redline_rpm
-    let target=if motor.road.vehicle==.Lfa {clamp((r.rpm-2850.0)/300.0,0.0,1.0)}
-        else {clamp((speed+0.45*r.plate+0.14*motor.road.load-0.62)/0.30,0.0,1.0)}
+    let mode=if motor.unit.ecu.sport {0.16} else {0.0}
+    let target=if motor.road.vehicle==.Lfa {clamp((r.rpm-2850.0+mode*5000.0)/300.0,0.0,1.0)}
+        else {clamp((speed+0.45*r.plate+0.14*motor.road.load-motor.unit.ecu.map.bypass+mode)/0.30,0.0,1.0)}
     for i in 0..motor.banks.len() {
         motor.banks[i].flow=motor.banks[i].arrivals[at]
         motor.banks[i].arrivals[at]=0.0

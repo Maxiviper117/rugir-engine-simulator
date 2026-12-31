@@ -1,0 +1,89 @@
+namespace rugir.coupled
+
+@derive(Copy,Eq)
+enum Ignition { Running, Coast, Stopped, Crank }
+
+@derive(Copy)
+struct Start {
+    state:Ignition, warm:f64, cold_request:bool, elapsed:f64, compression:f64,
+    starter:f64, hunt:f64, idle:f64
+}
+
+fn running() -> Start {
+    Start {state:.Running,warm:1.0,cold_request:false,elapsed:0.0,
+        compression:0.0,starter:0.0,hunt:0.0,idle:0.0}
+}
+
+// A cold restart first lets the crank come to rest. Leave the acoustic
+// histories intact so stored pressure and room reflections can decay.
+fn ignition_key(mut m:LiveEngine,cold:bool) {
+    if m.road.gear!=0 || m.road.velocity>0.2 {return}
+    let state=m.unit.start.state
+    m.unit.start.cold_request=cold
+    if cold {
+        m.cycle.film=0.0
+        m.cycle.deposits=0.0
+        m.cycle.restart=0.0
+    }
+    if state==.Stopped {m.unit.start.state=.Crank}
+    else {m.unit.start.state=.Coast}
+    m.unit.start.elapsed=0.0
+}
+
+fn start_step(mut s:Start,mut r:Rev,e:Engine,base:f64,work:f64) {
+    let dt=1.0/LIVE_RATE
+    s.elapsed+=dt
+    let cranking=s.state==.Crank
+    s.starter+=0.003*((if cranking && r.rpm<460.0 {1.0} else {0.0})-s.starter)
+    if s.state==.Stopped {
+        if s.cold_request {s.state=.Crank; s.elapsed=0.0}
+        return
+    }
+    if cranking && s.cold_request {s.warm=0.0; s.cold_request=false}
+    let friction=e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*r.rpm*PI/30.0
+    let inertia=e.crankshaft.inertia_kg_m2
+    // Torque-limited starter, followed by combustion as the first
+    // charged cylinders reach ignition. Compression resists the starter.
+    let drag=friction+inertia*75.0
+    let starter=if cranking {s.starter*(drag+inertia*280.0*clamp(1.0-r.rpm/290.0,-0.2,1.0))} else {0.0}
+    let catch=if cranking && s.elapsed>0.32 {clamp(work,0.0,1.0)*(drag+inertia*520.0)} else {0.0}
+    let resist=clamp(s.compression,-0.65*drag,0.45*drag)
+    let acceleration=(starter+catch+resist-drag)/inertia
+    r.plate=0.0
+    r.rpm=std.num.max(0.0,r.rpm+acceleration*dt*30.0/PI)
+    r.angle=wrap(r.angle+6.0*r.rpm*dt)
+    r.cut=false
+    r.firing=if cranking && s.elapsed>0.32 {1.0} else {0.0}
+    if cranking && r.rpm>=base {s.state=.Running; s.elapsed=0.0}
+    if !cranking && r.rpm==0.0 {s.state=.Stopped; s.elapsed=0.0}
+}
+
+fn idle_target(mut s:Start,base:f64,load:f64) -> f64 {
+    s.starter*=0.997
+    if s.warm==1.0 {return base}
+    s.warm=std.num.min(1.0,s.warm+(0.018+0.027*load)/LIVE_RATE)
+    s.hunt+=0.00019
+    let surge=(1.0-s.warm)*(0.34+0.036*std.f64.sin(s.hunt)+0.014*std.f64.sin(2.37*s.hunt))
+    s.idle+=0.00017*(surge-s.idle)
+    base*(1.0+s.idle)
+}
+
+test "all nine starters catch from rest and run up to a cold idle" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/i4.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let pcm=Vec.filled(2*LIVE_FRAMES,0.0)
+        for i in 0..s.engines.len() {
+            ignition_key(mut s.motors[i],false)
+            for k in 0..80 {live_block(s.engines[i],mut s.motors[i],0.0,mut pcm)}
+            assert s.motors[i].shaft.rpm==0.0 && s.motors[i].unit.start.state==.Stopped
+            ignition_key(mut s.motors[i],true)
+            for k in 0..170 {
+                live_block(s.engines[i],mut s.motors[i],0.0,mut pcm)
+                if k==25 {assert bounded(s.motors[i].shaft.rpm,80.0,450.0)}
+            }
+            assert s.motors[i].unit.start.state==.Running
+            assert s.motors[i].shaft.rpm>idle_rpm(s.motors[i].road.vehicle)
+        }
+    }
+}

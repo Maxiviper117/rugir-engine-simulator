@@ -1,0 +1,109 @@
+namespace rugir.coupled
+
+@derive(Copy)
+struct Brake {
+    load:f64, hold:bool, target:f64, integral:f64
+}
+
+fn released() -> Brake {Brake {load:0.0,hold:false,target:3500.0,integral:0.0}}
+
+// Absorbing dynamometer. The controller can shed load, never motor
+// the crank. A closed throttle still lets RPM fall below the setpoint.
+fn absorber(mut b:Brake,rpm:f64,available:f64) -> f64 {
+    if !b.hold {return b.load*available}
+    let error=rpm-b.target
+    b.integral=clamp(b.integral+0.012*error/LIVE_RATE,0.0,1.3)
+    available*clamp(0.003*error+b.integral,0.0,1.4)
+}
+
+// Snapshot layout shared with native/dyno.h. Keep all work buffers
+// allocated across pulls. Pressure samples span one 720 degree cycle.
+struct Instruments {
+    view:bool, data:Vec<f64>, cosine:Vec<f64>, sine:Vec<f64>, duration:f64
+}
+
+fn instruments() -> Instruments {
+    Instruments {view:false,data:Vec.filled(188,0.0),cosine:Vec.filled(12,0.0),
+        sine:Vec.filled(12,0.0),duration:0.0}
+}
+
+// Project the master onto crank orders over four turns. The recurrence
+// advances in angle rather than fixed Hz, following a changing RPM.
+fn orders(mut panel:Instruments,angle:f64,delta:f64,sample:f64) {
+    let theta=angle*PI/180.0
+    let c=std.f64.cos(theta)
+    let s=std.f64.sin(theta)
+    let re=c
+    let im=s
+    panel.duration+=delta
+    for i in 0..12 {
+        panel.cosine[i]+=delta*sample*re
+        panel.sine[i]+=delta*sample*im
+        let next=re*c-im*s
+        im=im*c+re*s
+        re=next
+        if panel.duration>=1440.0 {
+            let a=panel.cosine[i]
+            let b=panel.sine[i]
+            panel.data[176+i]=2.0*std.f64.sqrt(a*a+b*b)/panel.duration
+            panel.cosine[i]=0.0
+            panel.sine[i]=0.0
+        }
+    }
+    if panel.duration>=1440.0 {panel.duration=0.0}
+}
+
+fn instrument_readings(mut m:LiveEngine,e:Engine) {
+    let p=m.unit
+    let s=p.start
+    let rpm=m.shaft.rpm
+    let run=s.state==.Running
+    m.panel.data[0]=p.brake
+    m.panel.data[1]=p.brake*rpm*PI/(30.0*745.7)
+    m.panel.data[2]=m.inlet.pressure*e.intake.ambient_pa/1000.0
+    m.panel.data[3]=e.intake.air_temp_k-273.15+(e.exhaust_banks[0].gas_temp_k-e.intake.air_temp_k)*m.cycle.gas
+    m.panel.data[4]=if run && p.ecu.ratio<60.0 && m.shaft.firing>0.0 {p.ecu.ratio/(1.0+0.038*(1.0-s.warm))} else {0.0}
+    m.panel.data[5]=e.combustion.spark_advance_deg+p.ecu.advance
+    m.panel.data[6]=p.dyno.load*100.0
+    m.panel.data[7]=if p.dyno.hold {p.dyno.target} else {0.0}
+    m.panel.data[8]=e.cylinders.len().to_f64()
+    m.panel.data[9]=if run {0.0} else if s.state==.Coast {1.0} else if s.state==.Stopped {2.0} else {3.0}
+    m.panel.data[10]=if p.ecu.sport {1.0} else {0.0}
+    m.panel.data[11]=if p.ecu.fault {1.0} else {0.0}
+    m.panel.data[12]=if p.ecu.launch {1.0} else {0.0}
+    m.panel.data[13]=s.warm*100.0
+    m.panel.data[14]=p.ecu.trim
+    m.panel.data[15]=rpm
+}
+
+// Momentary actions occupy the low two digits. Held keys and views
+// are polled separately to prevent a stuck launch limiter on focus loss.
+fn hardware_input(mut m:LiveEngine,limit:f64,input:i32) {
+    let key=input%100
+    m.stage.ear.window=(input/10000)%10==1
+    m.stage.ear.bonnet=(input/100000)%10==1
+    m.stage.ear.street=(input/1000000)%10==1
+    m.stage.ear.orbit=(input/10000000)%10==1
+    m.panel.view=(input/100)%10==1
+    m.unit.ecu.launch=(input/1000)%10==1 && (m.road.gear==0 || clutch_open(m.road))
+    if key==1 {ignition_key(mut m,false)}
+    if key==2 {ignition_key(mut m,true)}
+    if key==3 {m.unit.ecu.sport=!m.unit.ecu.sport}
+    if key==4 {m.unit.ecu.fault=!m.unit.ecu.fault}
+    if m.panel.view && (key==8 || key==9) {
+        m.unit.ecu.trim=clamp(m.unit.ecu.trim+(if key==8 {1.0} else {-1.0}),-10.0,10.0)
+    }
+    if !m.panel.view || m.road.gear!=0 || m.unit.start.state!=.Running {
+        m.unit.dyno=released()
+        return
+    }
+    if key==5 {
+        m.unit.dyno.hold=!m.unit.dyno.hold
+        m.unit.dyno.integral=0.0
+        m.unit.dyno.target=clamp(m.shaft.rpm,1800.0,limit-300.0)
+    }
+    let direction=if key==6 {1.0} else if key==7 {-1.0} else {0.0}
+    if m.unit.dyno.hold {
+        m.unit.dyno.target=clamp(m.unit.dyno.target+250.0*direction,idle_rpm(m.road.vehicle)+100.0,limit-200.0)
+    } else {m.unit.dyno.load=clamp(m.unit.dyno.load+0.05*direction,0.0,1.0)}
+}

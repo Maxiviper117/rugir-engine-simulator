@@ -57,6 +57,13 @@ fn contact(mut modes:Vec<HeaderResonance>,e:Engine,j:u64,mut times:Vec<f64>,mut 
     if h>=128 {budgets[idx]=0.0}
 }
 fn structural_audio(e:Engine,mut modes:Vec<HeaderResonance>,forces:Vec<f64>,mut times:Vec<f64>,mut budgets:Vec<f64>,angle:f64,delta:f64,dt:f64,weights:Vec<f64>)->f64 {
+    timed_structure(e,mut modes,forces,mut times,mut budgets,angle,delta,dt,weights,0.0,0.0,0.0,0.0)
+}
+
+// Preserve fractional contact time as the cam phasers move. The offline
+// renderer uses the fixed angles in the engine file.
+fn timed_structure(e:Engine,mut modes:Vec<HeaderResonance>,forces:Vec<f64>,mut times:Vec<f64>,mut budgets:Vec<f64>,
+    angle:f64,delta:f64,dt:f64,weights:Vec<f64>,advance:f64,retard:f64,in_step:f64,out_step:f64)->f64 {
     let pa=0.0
     for i in 0..modes.len() {
         let drive=0.0
@@ -70,8 +77,8 @@ fn structural_audio(e:Engine,mut modes:Vec<HeaderResonance>,forces:Vec<f64>,mut 
     }
     for j in 0..forces.len() {
         let phase=wrap(angle-e.cylinders[j].fire_deg)
-        contact(mut modes,e,j,mut times,mut budgets,2*j,e.intake_valve,phase,delta,dt,weights)
-        contact(mut modes,e,j,mut times,mut budgets,2*j+1,e.exhaust_valve,phase,delta,dt,weights)
+        contact(mut modes,e,j,mut times,mut budgets,2*j,e.intake_valve,phase+advance-in_step,delta+in_step,dt,weights)
+        contact(mut modes,e,j,mut times,mut budgets,2*j+1,e.exhaust_valve,phase-retard+out_step,delta-out_step,dt,weights)
     }
     for i in 0..modes.len() {
         pa+=modes[i].v/modes[i].omega*modes[i].gain/e.mechanical.mic_distance_m
