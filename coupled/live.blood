@@ -5,6 +5,8 @@ namespace rugir.coupled
 pub extern service LiveHost {
     fn add(slot:u64,name:[u8],redline:f64) = "rugir_live_add"
     fn open(initial:u64) -> i32 = "rugir_live_open"
+    fn fader(index:u64) -> i32 = "rugir_live_fader"
+    fn meter(values:[f64]) = "rugir_live_meter"
     fn input() -> i32 = "rugir_live_input"
     fn write(pcm:[f64],rpm:f64,plate:f64,cut:bool,gear:u64,kmh:f64,load:f64,status:i32,active:u64) -> i32 = "rugir_live_write"
     fn oval(x:f64,y:f64,lap:u64) = "rugir_live_oval"

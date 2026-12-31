@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <mmdeviceapi.h>
@@ -16,7 +17,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 660, HEIGHT = 644, MAX_ENGINES = 8 };
+enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 8 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -216,6 +217,79 @@ static void label(HDC dc, int x, int y, HFONT font, COLORREF color, const wchar_
     TextOutW(dc, x, y, s, lstrlenW(s));
 }
 
+enum { FADERS=7, BANDS=24, BAR_X=813, BAR_W=162, FIRST_Y=89, ROW_H=40 };
+static volatile LONG faders[FADERS], readings[BANDS+2];
+static int dragging=-1;
+
+int32_t rugir_live_fader(uint64_t index) {
+    return index<FADERS ? read_state(&faders[index]) : 100;
+}
+
+void rugir_live_meter(const double *levels,size_t count) {
+    if (count!=BANDS+2) return;
+    for (size_t i=0; i<count; ++i) {
+        double db=levels[i]>0.00001 ? 20.0*log10(levels[i]) : -100.0;
+        InterlockedExchange(&readings[i],(LONG)lround(10*db));
+    }
+}
+
+static void reset_faders(void) {
+    for (int i=0; i<FADERS; ++i) InterlockedExchange(&faders[i],100);
+}
+
+static int fader_at(POINT p) {
+    for (int i=0; i<FADERS; ++i) {
+        int y=FIRST_Y+ROW_H*i;
+        if (p.x>=BAR_X-6 && p.x<=BAR_X+BAR_W+6 && p.y>=y-14 && p.y<=y+14) return i;
+    }
+    return -1;
+}
+
+static void adjust_fader(int index,int x) {
+    int value=(100*(x-BAR_X)+BAR_W/2)/BAR_W;
+    InterlockedExchange(&faders[index],value<0 ? 0 : value>100 ? 100 : value);
+}
+
+static void draw_mixer(HDC dc) {
+    static const wchar_t *const names[FADERS]={L"Exhaust",L"Intake",L"Mechanical",
+        L"Gearbox",L"Differential",L"Road",L"Environment"};
+    COLORREF teal=RGB(80,209,183);
+    wchar_t text[80];
+    fill(dc,660,20,1,HEIGHT-42,track);
+    label(dc,687,20,title,white,L"MIXER");
+    label(dc,905,24,label_font,muted,L"Home   Reset");
+    fill(dc,687,58,346,1,track);
+    for (int i=0; i<FADERS; ++i) {
+        int y=FIRST_Y+ROW_H*i;
+        int value=read_state(&faders[i]);
+        int w=BAR_W*value/100;
+        label(dc,687,y-10,label_font,value ? white : muted,names[i]);
+        fill(dc,BAR_X,y-3,BAR_W,6,track);
+        fill(dc,BAR_X,y-3,w,6,teal);
+        fill(dc,BAR_X+w-3,y-9,6,18,dragging==i ? orange : white);
+        swprintf(text,80,L"%3d%%",value);
+        label(dc,989,y-10,label_font,muted,text);
+    }
+    fill(dc,687,359,346,1,track);
+    label(dc,687,376,label_font,white,L"MASTER   /   PRE-VOLUME");
+    label(dc,970,376,label_font,muted,L"dBFS");
+    for (int i=0; i<BANDS; ++i) {
+        int h=(read_state(&readings[i])+720)/10;
+        if (h<0) h=0;
+        if (h>72) h=72;
+        fill(dc,687+14*i,410,10,72,track);
+        fill(dc,687+14*i,482-h,10,h,h>=68 ? orange : teal);
+    }
+    label(dc,687,485,label_font,muted,L"50 Hz");
+    label(dc,856,485,label_font,muted,L"1k");
+    label(dc,992,485,label_font,muted,L"10k");
+    swprintf(text,80,L"Peak   %.1f        RMS   %.1f",read_state(&readings[BANDS])/10.0,
+        read_state(&readings[BANDS+1])/10.0);
+    label(dc,687,515,label_font,white,text);
+    swprintf(text,80,L"Queue   %ld ms       Underruns   %ld",read_state(&queue_ms),read_state(&underruns));
+    label(dc,687,548,label_font,muted,text);
+}
+
 static void draw(HDC dest) {
     HDC dc = CreateCompatibleDC(dest);
     HBITMAP bitmap = CreateCompatibleBitmap(dest, WIDTH, HEIGHT);
@@ -301,6 +375,7 @@ static void draw(HDC dest) {
     fill(dc,28,545,604,1,track);
     label(dc,28,564,label_font,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
     label(dc,28,598,label_font,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
+    draw_mixer(dc);
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -323,6 +398,12 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
     switch (msg) {
     case WM_LBUTTONDOWN: {
         POINT point={(short)LOWORD(data),(short)HIWORD(data)};
+        dragging=fader_at(point);
+        if (dragging>=0) {
+            SetCapture(w);
+            adjust_fader(dragging,point.x);
+            return 0;
+        }
         int index=tab_at(point);
         if (index>=0) InterlockedExchange(&requested,index);
         int choice=choice_at(point);
@@ -332,10 +413,20 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         }
         return 0;
     }
+    case WM_MOUSEMOVE:
+        if (dragging>=0) adjust_fader(dragging,(short)LOWORD(data));
+        return 0;
+    case WM_LBUTTONUP:
+        if (dragging>=0) ReleaseCapture();
+        dragging=-1;
+        return 0;
+    case WM_CAPTURECHANGED:
+        dragging=-1;
+        return 0;
     case WM_SETCURSOR: {
         POINT point;
         if (LOWORD(data)==HTCLIENT && GetCursorPos(&point) && ScreenToClient(w,&point) &&
-            (tab_at(point)>=0 || choice_at(point)>=0)) {
+            (tab_at(point)>=0 || choice_at(point)>=0 || fader_at(point)>=0)) {
             SetCursor(LoadCursorW(NULL,MAKEINTRESOURCEW(32649)));
             return TRUE;
         }
@@ -343,6 +434,7 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
     }
     case WM_KEYDOWN:
         if (key==VK_ESCAPE) DestroyWindow(w);
+        else if (key==VK_HOME) reset_faders();
         else if (key_mask(key)) InterlockedOr(&keys,key_mask(key));
         else if ((key>='1' && key<='6') || key=='M' || key=='G') {
             for (int i=0; i<engine_count; ++i)
@@ -449,6 +541,8 @@ int32_t rugir_live_open(uint64_t initial) {
     if (initial>=(uint64_t)engine_count) return 1;
     current=requested=(LONG)initial;
     position=automatic=room=0;
+    reset_faders();
+    for (int i=0; i<BANDS+2; ++i) readings[i]=-1000;
     completed = CreateEventW(NULL,FALSE,FALSE,NULL);
     ready = CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!completed || !ready) goto fail;
@@ -509,6 +603,8 @@ int32_t rugir_live_open(uint64_t initial) {
 }
 void rugir_live_oval(double x,double y,uint64_t lap) { (void)x; (void)y; (void)lap; }
 void rugir_live_close(void) {}
+int32_t rugir_live_fader(uint64_t index) { (void)index; return 100; }
+void rugir_live_meter(const double *levels,size_t count) { (void)levels; (void)count; }
 int32_t rugir_live_input(void) { return -1; }
 int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
