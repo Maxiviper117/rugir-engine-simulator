@@ -68,13 +68,17 @@ fn switch_to(mut s:Selector, next:u64) {
     d.velocity=old.velocity
     d.gear=old.gear
     d.load=old.load
+    d.clutch=old.clutch
+    if old.clutch==.Releasing {
+        d.shift=old.shift*clutch_ramp(d.vehicle)/clutch_ramp(old.vehicle)
+    }
     let rpm=std.num.min(shaft.rpm,limit)
     if d.gear>0 {
         let sync=d.velocity*30.0/(PI*d.radius)
         while d.gear<6 && sync*ratio(d.gear,d.vehicle)>limit {d.gear+=1}
         let target=sync*ratio(d.gear,d.vehicle)
         if target>limit {d.gear=0; d.load=0.0}
-        else if target>1200.0 {rpm=target}
+        else if d.clutch==.Auto && target>1200.0 {rpm=target}
     }
     s.motors[next].cabin=new_cabin()
     s.motors[next].cabin.mix=s.motors[s.active].cabin.mix
@@ -91,15 +95,21 @@ fn switch_to(mut s:Selector, next:u64) {
 fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     // The host keeps the latest choice latched, so rapid clicks settle on
     // the last selection once the current transition has completed.
-    let cockpit=input>=1000
+    // Decimal fields from rugir_live_input: clutch, view, engine, shift, pedal.
+    let held=input>=10000
+    let cockpit=(input/1000)%10==1
+    if held {clutch_pedal(mut s.motors[s.active].road,true)}
     switch_to(mut s,((input/100)%10).to_u64())
     let a=s.active
     s.motors[a].cabin.inside=cockpit
     let pedal=controls(mut s.motors[a].road,input%100,s.engines[a].redline_rpm)
+    // Honor a gear tap in the same input block as pedal release.
+    if !held {clutch_pedal(mut s.motors[a].road,false)}
     live_block(s.engines[a],mut s.motors[a],pedal,mut pcm)
     if s.fade<FADE_FRAMES {
         let p=s.previous
         s.motors[p].cabin.inside=cockpit
+        clutch_pedal(mut s.motors[p].road,held)
         live_block(s.engines[p],mut s.motors[p],pedal,mut s.tail)
         for i in 0..LIVE_FRAMES {
             let x=(s.fade+1).to_f64()/FADE_FRAMES.to_f64()
@@ -131,11 +141,33 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
         selected_block(mut s,input,mut pcm)
         let d=s.motors[s.active].road
         let r=s.motors[s.active].shaft
-        let state:i32=if d.blocked>0.0 {3} else if d.braking {2} else if d.shift>0.0 {1} else {0}
+        let state:i32=if d.blocked>0.0 {3} else if d.clutch==.Open {4}
+            else if d.braking {2} else if d.shift>0.0 {1} else {0}
         if LiveHost.write(pcm.view_of(),r.rpm,r.plate,r.cut,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
             std.sys.Stdio.eprintln("Live audio playback failed")
             return 3
         }
+    }
+}
+
+test "held clutch allows a standing rev and survives view and engine changes" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/p60.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        selected_block(mut s,10612,mut pcm)
+        assert !s.motors[6].cabin.inside && s.motors[6].road.gear==1
+        for i in 0..25 {selected_block(mut s,11602,mut pcm)}
+        assert s.motors[6].cabin.inside && s.motors[6].shaft.rpm>2000.0
+        assert s.motors[6].road.velocity==0.0 && s.motors[6].whine.level==0.0
+        selected_block(mut s,10502,mut pcm)
+        assert s.active==5 && s.motors[5].road.clutch==.Open
+        assert s.motors[5].road.velocity==0.0 && s.motors[5].road.gear==1
+        selected_block(mut s,512,mut pcm)
+        assert s.motors[5].road.gear==2 && s.motors[5].road.clutch==.Releasing
+        assert s.motors[6].road.clutch==.Releasing
+        for i in 0..15 {selected_block(mut s,502,mut pcm)}
+        assert s.motors[5].road.velocity>0.0 && s.motors[5].road.clutch==.Auto
     }
 }
 

@@ -24,19 +24,38 @@ fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
 // The first half of a shift opens the clutch, the second restores its capacity.
 fn clutch_ramp(vehicle:Vehicle) -> f64 {if vehicle==.Gtr {0.08} else {0.13}}
 
+@derive(Copy, Eq)
+enum Clutch { Auto, Open, Releasing }
+
 // Level road, using the vehicle parameters of examples/v2/third.json.
 const EFFICIENCY:f64=0.93
 
 @derive(Copy)
 struct Drive {
-    vehicle:Vehicle, braking:bool, radius:f64,
+    vehicle:Vehicle, braking:bool, clutch:Clutch, radius:f64,
     transmitted_nm:f64, gear:u64, velocity:f64, load:f64, shift:f64, blocked:f64
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
     let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326 }
-    Drive {transmitted_nm:0.0,vehicle:vehicle,radius:radius,
+    Drive {clutch:.Auto,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
+}
+
+// The pedal overrides an automatic shift. Reuse the clutch capacity
+// ramp on release, but leave throttle and rev matching to the driver.
+fn clutch_pedal(mut d:Drive, held:bool) {
+    if held {
+        d.clutch=.Open
+        d.shift=0.0
+    } else if d.clutch==.Open {
+        d.clutch=.Releasing
+        d.shift=if d.gear==0 {0.0} else {clutch_ramp(d.vehicle)}
+    }
+}
+
+fn clutch_open(d:Drive) -> bool {
+    d.clutch==.Open || d.shift>clutch_ramp(d.vehicle)
 }
 
 // Commands are single key-down events. Never select a gear that would
@@ -65,7 +84,7 @@ fn select_gear(mut d:Drive, command:i32, redline:f64) {
     }
     d.gear=next
     d.blocked=0.0
-    d.shift=if next==0 || d.velocity<1.0 {0.0} else {2.0*clutch_ramp(d.vehicle)}
+    d.shift=if d.clutch==.Open || next==0 || d.velocity<1.0 {0.0} else {2.0*clutch_ramp(d.vehicle)}
 }
 
 fn controls(mut d:Drive, input:i32, redline:f64) -> f64 {
@@ -96,11 +115,13 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let dt=1.0/LIVE_RATE
     d.shift=std.num.max(0.0,d.shift-dt)
     d.blocked=std.num.max(0.0,d.blocked-dt)
-    let k=ratio(d.gear,d.vehicle)/d.radius
+    if d.clutch==.Releasing && d.shift==0.0 {d.clutch=.Auto}
+    let k=if d.clutch==.Open {0.0} else {ratio(d.gear,d.vehicle)/d.radius}
     let sync=d.velocity*k*30.0/PI
     let restore=if d.vehicle==.Gtr {0.06} else {0.10}
-    let request=if d.shift>restore {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
-    let response=if d.shift>restore && request<r.plate {0.0025} else {0.00055}
+    let matching=d.clutch==.Auto && d.shift>restore
+    let request=if matching {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
+    let response=if matching && request<r.plate {0.0025} else {0.00055}
     r.plate+=(request-r.plate)*response
     if r.rpm>=e.redline_rpm {r.cut=true}
     if r.rpm<=e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm {r.cut=false}
@@ -136,7 +157,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let free=d.velocity-(road+brake)*dt/mass
     let clutch=0.0
     let force=0.0
-    if d.gear>0 {
+    if k>0.0 {
         // Slip during launch, disengage near idle on a stop and ramp
         // clutch capacity back in over the second half of each shift.
         let launch=(r.rpm-1000.0)/(300.0+2100.0*r.plate)
@@ -157,6 +178,36 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     // available full-throttle torque. Filter out clutch engagement spikes.
     let load=clamp(clutch/std.num.max(1.0,torque-loss),0.0,r.plate)
     d.load+=0.0008*(load-d.load)
+}
+
+test "manual clutch disconnects both drive and engine braking, then ramps torque back in" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let d=parked(.Standard)
+        let r=idle()
+        let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*e.cylinders.len().to_f64()
+        d.gear=2
+        d.velocity=30.0
+        r.rpm=d.velocity*ratio(2,d.vehicle)*30.0/(PI*d.radius)
+        clutch_pedal(mut d,true)
+        select_gear(mut d,2,e.redline_rpm)
+        assert d.gear==2 && d.blocked>0.0
+        let before=r.rpm
+        for i in 0..4800 {advance_drive(mut r,mut d,e,0.0,swept)}
+        assert d.transmitted_nm==0.0 && r.rpm<before && d.velocity<30.0
+        select_gear(mut d,1,e.redline_rpm)
+        assert d.gear==3 && d.shift==0.0 && d.blocked==0.0
+        let coast=r.rpm
+        for i in 0..4800 {advance_drive(mut r,mut d,e,1.0,swept)}
+        assert r.rpm>coast && d.transmitted_nm==0.0
+        clutch_pedal(mut d,false)
+        advance_drive(mut r,mut d,e,1.0,swept)
+        assert bounded(d.transmitted_nm,0.001,0.2)
+        for i in 0..7200 {advance_drive(mut r,mut d,e,1.0,swept)}
+        assert d.clutch==.Auto && d.transmitted_nm>100.0
+        select_gear(mut d,1,e.redline_rpm)
+        assert d.shift==0.26
+    }
 }
 
 test "six-speed launch, upshifts, rev matching, neutral and braking" {

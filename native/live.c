@@ -123,6 +123,7 @@ static void draw(HDC dest) {
     swprintf(text,64,L"%3d km/h",(int)read_state(&kmh));
     label(dc,156,215,title,white,text);
     if (state==3) label(dc,316,221,small,red,L"SHIFT BLOCKED");
+    else if (state==4) label(dc,316,221,small,orange,L"CLUTCH IN");
     else if (state==2) label(dc,316,221,small,red,L"BRAKING");
     else if (state==1) label(dc,316,221,small,orange,L"SHIFTING");
     else label(dc,316,221,small,muted,selected ? L"IN GEAR" : L"NEUTRAL");
@@ -148,7 +149,7 @@ static void draw(HDC dest) {
     }
     fill(dc,28,449,604,1,track);
     label(dc,28,468,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
-    label(dc,28,502,small,muted,L"N   Neutral             - / +   Volume             Esc   Exit");
+    label(dc,28,502,small,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -162,6 +163,7 @@ static LONG key_mask(WPARAM key) {
     case VK_UP: return 4;
     case VK_SPACE: return 8;
     case VK_DOWN: return 16;
+    case VK_SHIFT: return 32;
     default: return 0;
     }
 }
@@ -310,8 +312,8 @@ int32_t rugir_live_input(void) {
     LONG state = read_state(&keys);
     if (state<0) return -1;
     LONG held=(state & 24) ? 4 : (state & 6) ? 2 : (state & 1);
-    // Decimal fields shared with selected_block: view, engine, shift, pedal.
-    return 1000*read_state(&cockpit)+100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
+    // Decimal fields shared with selected_block: clutch, view, engine, shift, pedal.
+    return ((state & 32) ? 10000 : 0)+1000*read_state(&cockpit)+100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
 }
 
 int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,

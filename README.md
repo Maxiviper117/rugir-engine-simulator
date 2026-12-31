@@ -78,7 +78,7 @@ The v2 file works independently with the existing CLI. For example, `./rugir val
 
 ### Keyboard controls
 
-Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch engages automatically. Hold **Space** to stop and tap **N** to free-rev again.
+Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch works automatically unless you hold **Shift**. Hold **Space** to stop and tap **N** to free-rev again.
 
 Press **C** or click **Exterior** or **Cockpit** on any engine. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. In the GTR it also brings the gearbox and differential forward. The mix fades over 60 ms and follows you across engine changes.
 
@@ -89,6 +89,7 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 | Hold W or Up | Full throttle |
 | Hold S | Light throttle (16%) |
 | E / Q | Shift up / down one gear |
+| Hold Shift | Press the clutch pedal to free-rev in gear. Release to re-engage drive. |
 | N | Select neutral |
 | C | Switch between exterior and cockpit sound |
 | Space or Down | Brake, overriding the throttle |
@@ -98,7 +99,9 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 
 The default chassis uses the overall ratios from [the F50 owner’s manual, section 1.8](https://s7abe6bda7f063e33.jimcontent.com/download/version/1669887570/module/13251492249/name/Ferrari%20F50%20Owner%27s%20Manual.pdf#page=17). The level-road model uses the vehicle settings from `examples/v2/third.json` as defaults for direct engine-file launches. It accounts for wheel inertia, grip, rolling resistance, drag and engine braking. The dashboard shows speed in km/h and estimated positive engine load as a percentage of available torque. Load affects cylinder pulses, intake sound and the exhaust bypass.
 
-At speed, shifts take about 0.16 seconds in the GTR and 0.26 seconds in the other cars. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
+For a manual launch, hold **Shift**, tap **E** for first, raise RPM with **W**, then release **Shift**. While moving, hold **Shift** to coast, change gears with **Q** or **E** and match revs yourself. The dashboard shows **CLUTCH IN** while the pedal is down. Releasing it restores clutch capacity over 80 ms in the GTR or 130 ms in the other cars.
+
+With the automatic clutch, shifts at speed take about 0.16 seconds in the GTR and 0.26 seconds in the other cars. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
 
 Live mode uses a 950 RPM idle governor, an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host handles input and display and queues up to eight blocks (80 ms) for smooth playback when Windows batches audio notifications.
 

@@ -31,7 +31,7 @@ fn quiet_gears() -> GearWhine {
 }
 
 fn mesh_hz(d:Drive) -> f64 {
-    if d.vehicle!=.Gtr || d.gear==0 || d.shift>clutch_ramp(d.vehicle) {return 0.0}
+    if d.vehicle!=.Gtr || d.gear==0 || clutch_open(d) {return 0.0}
     // Wheel speed determines the gearbox output even during clutch slip.
     let output_hz=d.velocity*GTR_FINAL/(2.0*PI*d.radius)
     output_hz*(46.0-pinion(d.gear))
@@ -106,7 +106,7 @@ fn driveline_sound(mut line:Driveline,d:Drive) -> f64 {
     // Remember the last loaded flank through zero torque. A dead band keeps
     // slight clutch slip from repeatedly exciting the transmission case.
     if d.gear==0 {line.flank=0; line.shifting=false}
-    else if d.shift>clutch_ramp(d.vehicle) {line.shifting=true}
+    else if clutch_open(d) {line.shifting=true}
     else if std.f64.abs(torque)>18.0 {
         let side:i32=if coast {-1} else {1}
         if line.shifting {line.impact=1.0}
