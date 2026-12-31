@@ -80,6 +80,18 @@ The v2 file works independently with the existing CLI. For example, `./rugir val
 
 Drag the seven level controls or press **Home** to restore unity. Levels follow engine changes. The 24-band mono spectrum, stereo peak and RMS measure the master before monitor volume. **Queue** estimates audio buffered by the app in milliseconds. **Underruns** counts observed empty queues during playback. Increase `RUGIR_BUFFER_MS` before starting the app if that count rises.
 
+### Recording a drive
+
+Press **R** or click **Record master + stems** to start and stop a take. The app writes a new directory under `results/live-*` with eight synchronized 48 kHz stereo float32 WAVs. Closing the window also finishes the take. For a quick test, run `./rugir.exe live gtr`, tap **A**, **C** and **R**, then hold **W**. Tap **B** to enter the tunnel, lift off and stop with **R**.
+
+- `master.wav` captures the processed stereo mix before monitor volume. Even at 0% monitor volume, the recording and meters stay active.
+- `exhaust.wav`, `intake.wav`, `mechanical.wav`, `gearbox.wav`, `differential.wav` and `road.wav` are dry, pre-fader sources. Their float peaks can exceed ±1. Lower import gain before integer conversion or playback. The GTR has the additional straight-cut mesh and differential tones.
+- `environment.wav` contains the stereo effect return before its fader. A dry open road can produce a silent return. Summing these stems will differ from the master because microphone filters, faders, distance, DC removal and linked limiting affect the master.
+
+Allow about 184 MB per minute. A separate writer drains a bounded queue. An I/O error or a full queue stops recording and shows an error while playback continues. Check free space and restart the app after an error. Long takes stop automatically near the WAV size limit (about three hours).
+
+See [live audio design and checks](docs/live-audio.md) for the simulation assumptions, profile settings and a repeatable drive.
+
 ### Keyboard controls
 
 Press **A** or click **Manual** or **Automatic** to switch modes while driving. The setting stays with you across engine changes.
@@ -96,6 +108,8 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 | --- | --- |
 | Hold W or Up | Full throttle |
 | Hold S | Light throttle (16%) |
+| R | Start or finish a master and stems recording |
+| Home | Reset all seven faders |
 | A | Toggle manual or automatic shifting |
 | E / Q | Shift up / down one gear |
 | Hold Shift | Press the clutch pedal to free-rev in gear. Release to re-engage drive. |

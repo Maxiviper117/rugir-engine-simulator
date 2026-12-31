@@ -220,6 +220,7 @@ static void label(HDC dc, int x, int y, HFONT font, COLORREF color, const wchar_
 enum { FADERS=7, BANDS=24, BAR_X=813, BAR_W=162, FIRST_Y=89, ROW_H=40 };
 static volatile LONG faders[FADERS], readings[BANDS+2];
 static int dragging=-1;
+#include "record.h"
 
 int32_t rugir_live_fader(uint64_t index) {
     return index<FADERS ? read_state(&faders[index]) : 100;
@@ -376,6 +377,7 @@ static void draw(HDC dest) {
     label(dc,28,564,label_font,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
     label(dc,28,598,label_font,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
     draw_mixer(dc);
+    draw_recorder(dc);
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -398,6 +400,10 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
     switch (msg) {
     case WM_LBUTTONDOWN: {
         POINT point={(short)LOWORD(data),(short)HIWORD(data)};
+        if (PtInRect(&record_button,point)) {
+            InterlockedExchange(&record_request,1);
+            return 0;
+        }
         dragging=fader_at(point);
         if (dragging>=0) {
             SetCapture(w);
@@ -426,7 +432,7 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
     case WM_SETCURSOR: {
         POINT point;
         if (LOWORD(data)==HTCLIENT && GetCursorPos(&point) && ScreenToClient(w,&point) &&
-            (tab_at(point)>=0 || choice_at(point)>=0 || fader_at(point)>=0)) {
+            (tab_at(point)>=0 || choice_at(point)>=0 || fader_at(point)>=0 || PtInRect(&record_button,point))) {
             SetCursor(LoadCursorW(NULL,MAKEINTRESOURCEW(32649)));
             return TRUE;
         }
@@ -441,6 +447,7 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
                 if (shortcut(engines[i].slot)==(int)key) InterlockedExchange(&requested,i);
         }
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
+        else if (key=='R' && !(data & (1L<<30))) InterlockedExchange(&record_request,1);
         else if (key=='A' && !(data & (1L<<30))) InterlockedXor(&automatic,1);
         else if (key=='C' && !(data & (1L<<30))) InterlockedExchange(&position,read_state(&position)==1 ? 0 : 1);
         else if (key=='V' && !(data & (1L<<30))) InterlockedExchange(&position,(read_state(&position)+1)%4);
@@ -523,6 +530,7 @@ void rugir_live_close(void) {
         WaitForSingleObject(ui,INFINITE);
         CloseHandle(ui);
     }
+    close_writer();
     if (client) close_shared();
     if (ready) CloseHandle(ready);
     if (completed) CloseHandle(completed);
@@ -554,6 +562,7 @@ int32_t rugir_live_open(uint64_t initial) {
             if (waveOutPrepareHeader(device,&queue[i],sizeof(WAVEHDR))) goto fail;
         }
     }
+    prepare_writer();
     ui = CreateThread(NULL,0,dashboard,NULL,0,NULL);
     if (!ui || WaitForSingleObject(ready,INFINITE)!=WAIT_OBJECT_0 || !panel) goto fail;
     return 0;
@@ -571,9 +580,11 @@ int32_t rugir_live_input(void) {
         +100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
 }
 
-int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,
+int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,
+                         double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
-    if (count!=SAMPLES || active>=(uint64_t)engine_count) return 1;
+    if (count!=SAMPLES || stem_count!=SAMPLES*FADERS || active>=(uint64_t)engine_count) return 1;
+    record_audio(pcm,stems);
     static double gain;
     double target = read_state(&volume)*0.01;
     float output[SAMPLES];
@@ -606,8 +617,10 @@ void rugir_live_close(void) {}
 int32_t rugir_live_fader(uint64_t index) { (void)index; return 100; }
 void rugir_live_meter(const double *levels,size_t count) { (void)levels; (void)count; }
 int32_t rugir_live_input(void) { return -1; }
-int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,
+int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,
+                         double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
+    (void)stems; (void)stem_count;
     (void)selected; (void)velocity; (void)demand; (void)status; (void)active;
     (void)pcm; (void)count; (void)speed; (void)plate; (void)cut;
     return 1;
