@@ -27,6 +27,7 @@ Click a dashboard button or press its shortcut key. The default launch starts on
 | 4 | Lexus LFA-inspired V10 with its own drivetrain |
 | 5 | F50-inspired V12 |
 | M | BMW E46 M3 S54 inline-six |
+| G | BMW M3 GTR P60 race V8 with straight-cut gearbox whine |
 | 6 | Custom launch file, when present |
 
 Switches preserve road speed, held controls and volume. If the current gear would exceed the incoming redline, Rugir moves up to a suitable gear or selects neutral if none fits. The sound crossfades for 70 ms. When you make several selections quickly, the latest choice takes effect after the current fade. With `--crossover`, only two-bank engines use the balance pipe.
@@ -44,6 +45,20 @@ Press **M** while driving, click **M3 I6**, or start directly from the repositor
 The [S54 engine file](examples/v2/s54.json) models a naturally aspirated 3.2 L inline-six with an 8,000 RPM limit. The firing order is 1–5–3–6–2–4 at 120° intervals. The two exhaust groups represent cylinders 1–3 and 4–6 on a single inline engine. Selecting this preset or launching the unmodified S54 file activates the six-speed M3 gearing and a 3.62 final drive.
 
 The geometry and firing order follow [BMW's E46 M training manual](https://bmwtechinfo.bmwgroup.com/tech_training_manual/ST041%20E46%20M%20Complete%20Vehicle.pdf). The live model uses [BMW's gearbox ratios](https://www.press.bmwgroup.com/usa/article/attachment/T0022127EN_US/41385#page=3) and approximates the [European M3 torque curve](https://www.bmw-m.com/en/topics/magazine-article-pool/bmw-m3-e46-portraet.html) with a 365 Nm peak. Pipe dimensions, valve timing, inertia, tyre radius and acoustic tuning are estimates.
+
+### BMW M3 GTR race preset
+
+Press **G** or click **GTR** while driving. To launch directly, run
+
+```powershell
+.\rugir.exe live gtr
+```
+
+Tap **E** to engage first, hold **W**, then shift around 7,500 RPM. Lift off in gear to hear the change in gearbox tone. **N** disengages the gearbox and lets you hear the V8 alone.
+
+The [P60 preset](examples/v2/p60.json) uses the [94 × 72 mm geometry and race power figures described by BMW](https://newsroom.bmwgroup.com/americas/bmw-na-50th-anniversary--50-stories-for-50-years--chapter-28-sibling-rivalry-bmw-na-battles-bmw-motorsport-for-the-2001-alms-title/). It models a [flat-plane V8](https://www.press.bmwgroup.com/usa/article/attachment/T0451411EN_US/634278#page=4) with alternating banks and one firing every 90°. The 8,200 RPM limiter, cylinder labels, valve and exhaust details, vehicle mass, six gear pairs and 3.90 final drive are simulation choices.
+
+The GTR synthesizes straight-cut whine in live mode only. Gearbox output revolutions per second times the selected driven gear's tooth count gives the tooth contact frequency. The same tooth counts determine the drive ratios. Torque controls volume and the balance of harmonics, with different responses under acceleration and engine braking. The sound decays as the clutch opens. No recordings are used.
 
 ### Lexus LFA preset
 

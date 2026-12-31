@@ -16,7 +16,7 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 }
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
-    let files:Vec<str>=["i4","v6","v8","v10","v12","s54"]
+    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60"]
     let engines:Vec<Engine>=[]
     let motors:Vec<LiveEngine>=[]
     let slots:Vec<u64>=[]
@@ -47,7 +47,8 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
             found=true
             initial=engines.len()
         }
-        let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3} else {.Standard}
+        let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
+            else if name=="p60" {.Gtr} else {.Standard}
         let motor=start_live(e,vehicle)
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
@@ -75,6 +76,7 @@ fn switch_to(mut s:Selector, next:u64) {
         if target>limit {d.gear=0; d.load=0.0}
         else if target>1200.0 {rpm=target}
     }
+    s.motors[next].whine=quiet_gears()
     s.motors[next].road=d
     s.motors[next].shaft=Rev {rpm:rpm,plate:shaft.plate,cut:false,angle:shaft.angle}
     s.motors[next].manifold=s.motors[s.active].manifold
@@ -135,7 +137,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
-        assert s.engines.len()==6 && s.active==4
+        assert s.engines.len()==7 && s.active==4
         assert !s.motors[0].crossover && s.motors[3].road.vehicle==.Lfa && s.motors[4].crossover
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         s.motors[4].road.velocity=24.0
@@ -150,7 +152,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
         selected_block(mut s,202,mut pcm)
         assert s.active==3
         for i in 0..6 {selected_block(mut s,202,mut pcm)}
-        let choices:Vec<i32>=[2,5,1,0,4]
+        let choices:Vec<i32>=[2,5,6,1,0,4]
         for i in 0..choices.len() {
             let target=choices[i]
             for j in 0..7 {

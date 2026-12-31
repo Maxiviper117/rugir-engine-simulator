@@ -1,11 +1,12 @@
 namespace rugir.coupled
 
 @derive(Copy, Eq)
-enum Vehicle { Standard, Lfa, M3 }
+enum Vehicle { Standard, Lfa, M3, Gtr }
 
 // Lexus LFA technical specifications include both a front counter gear
 // and final drive. The default uses F50 overall ratios (manual 1.8).
 fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
+    if vehicle==.Gtr {return gtr_ratio(gear)}
     if vehicle==.M3 {
         let box=if gear==1 {4.23} else if gear==2 {2.53} else if gear==3 {1.67}
             else if gear==4 {1.23} else if gear==5 {1.0} else if gear==6 {0.83} else {0.0}
@@ -25,14 +26,13 @@ const EFFICIENCY:f64=0.93
 
 @derive(Copy)
 struct Drive {
-    vehicle:Vehicle, radius:f64, mass:f64,
-    gear:u64, velocity:f64, load:f64, braking:bool, shift:f64, blocked:f64
+    vehicle:Vehicle, braking:bool, radius:f64,
+    transmitted_nm:f64, gear:u64, velocity:f64, load:f64, shift:f64, blocked:f64
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
-    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324 }
-    let mass=match vehicle { .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0 }
-    Drive {vehicle:vehicle,radius:radius,mass:mass,
+    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326 }
+    Drive {transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
 
@@ -108,11 +108,13 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let torque=match d.vehicle {
         .Lfa => lfa_torque(r.rpm)+loss,
         .M3 => m3_torque(r.rpm)+loss,
+        .Gtr => gtr_torque(r.rpm)+loss,
         .Standard => 1160000.0*swept/(4.0*PI)*(1.0-0.85*x*x)
     }
     let coast=clamp((r.rpm-950.0)/350.0,0.0,1.0)
     let governor=(1.0-coast)*loss
-    let grip=d.mass*9.81*1.2*0.58/(1.0-1.2*0.18)
+    let vehicle_mass=match d.vehicle { .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Gtr => 1250.0 }
+    let grip=vehicle_mass*9.81*1.2*0.58/(1.0-1.2*0.18)
     let drive=if r.cut {0.0} else {r.plate*torque+(1.0-r.plate)*governor}
     let drag=loss+coast*(1.0-r.plate)*22.0
     // With a short first gear the tyres can reach their grip limit
@@ -124,9 +126,9 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let inertia=e.crankshaft.inertia_kg_m2
     let omega=speed+(drive-drag)*dt/inertia
 
-    let mass=d.mass+5.6/(d.radius*d.radius)
-    let road=d.mass*9.81*0.013+0.5*1.2*0.65*d.velocity*d.velocity
-    let brake=if d.braking {d.mass*9.81*0.94} else {0.0}
+    let mass=vehicle_mass+5.6/(d.radius*d.radius)
+    let road=vehicle_mass*9.81*0.013+0.5*1.2*0.65*d.velocity*d.velocity
+    let brake=if d.braking {vehicle_mass*9.81*0.94} else {0.0}
     let free=d.velocity-(road+brake)*dt/mass
     let clutch=0.0
     let force=0.0
@@ -143,6 +145,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
         clutch=clamp(demand,-limit,limit)
         force=clutch*gain
     }
+    d.transmitted_nm=clutch
     d.velocity=std.num.max(0.0,free+dt*force/mass)
     r.rpm=std.num.max(950.0,(omega-dt*clutch/inertia)*30.0/PI)
     r.angle=wrap(r.angle+r.rpm*6.0/LIVE_RATE)
