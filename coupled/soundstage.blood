@@ -124,3 +124,20 @@ test "tunnel reflections arrive separately and diffuse into a fading tail" {
         assert y.0==0.0 && y.1==0.0
     }
 }
+
+test "MT-10 rider airflow persists through shifts and fades at rest" {
+    let c=new_cabin(base_voice())
+    c.inside=true
+    let s=open_air()
+    let d=parked(.Mt10)
+    d.velocity=45.0
+    d.quick=.Up
+    let energy=0.0
+    for i in 0..9600 {
+        if i==7200 {d.velocity=0.0; d.quick=.Off}
+        let y=listener(mut c,true,(0.0,0.0),0.0,0.0,0.0,surface(mut s,d))
+        if i>=3600 && i<7200 {energy+=y.0*y.0}
+        if i>9400 {assert std.f64.abs(y.0)<0.0001}
+    }
+    assert bounded(energy/3600.0,0.0001,0.02)
+}

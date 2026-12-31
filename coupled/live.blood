@@ -85,7 +85,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         let attack=std.num.max(0.0,r.plate-motor.manifold)
         let load=motor.road.load
         let cut=overrun_fraction(motor.cycle)
-        let power=if r.cut {0.0} else {(1.0-cut)*(0.22+0.78*motor.manifold+1.25*attack+0.22*load)}
+        let power=if r.cut || motor.road.quick==.Up {0.0} else {(1.0-cut)*(0.22+0.78*motor.manifold+1.25*attack+0.22*load)}
         let breath=0.0
         let idle_weight=clamp((1700.0-r.rpm)/750.0,0.0,1.0)
         let overrun=(1.0-r.plate)*clamp((r.rpm-1500.0)/2000.0,0.0,1.0)

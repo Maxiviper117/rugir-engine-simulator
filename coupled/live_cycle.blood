@@ -71,12 +71,14 @@ fn retime_pipe(mut t:Tube,scale:f64) {
 fn mixture(mut c:LiveCycle,r:Rev,d:Drive,manifold:f64) {
     // Only cut fuel on overrun when the wheels back-drive the crank.
     // Coasting through zero torque must not toggle the cut every sample.
-    let connected=d.gear!=0 && !clutch_open(d)
+    let connected=d.gear!=0 && !clutch_open(d) && !between_gears(d)
     if !connected || r.plate>0.06 || r.rpm<1650.0 {c.cut=false}
     else if d.transmitted_nm<0.0 && r.plate<0.025 && r.rpm>2350.0 {c.cut=true}
     // Ramp the overrun request, including reversals during a brief lift.
     // Each cylinder samples the resulting fuel fraction once per cycle.
-    let step=if c.cut {1.0/(0.36*LIVE_RATE)} else {-1.0/(0.085*LIVE_RATE)}
+    // Restore charge in time for the quickshifter's short throttle blip.
+    let recovery=if d.quick==.Down {0.012} else {0.085}
+    let step=if c.cut {1.0/(0.36*LIVE_RATE)} else {-1.0/(recovery*LIVE_RATE)}
     c.cut_progress=clamp(c.cut_progress+step,0.0,1.0)
     // A hot lift leaves a short-lived fuel film and admits fresh air.
     c.film+=0.00012*((if c.cut {0.0} else {manifold})-c.film)

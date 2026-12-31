@@ -4,7 +4,7 @@
   "switch_rpm": 8000,
   "induction": 1.35,
   "mechanical": 0.82,
-  "body_hz": 175,
+  "body_hz": 87,
   "cutoff_hz": 3100,
   "rasp": 0.75
 }

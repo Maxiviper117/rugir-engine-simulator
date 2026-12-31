@@ -35,18 +35,25 @@ fn clutch_ramp(vehicle:Vehicle) -> f64 {if vehicle==.Mt10 {0.05} else if vehicle
 @derive(Copy, Eq)
 enum Clutch { Auto, Open, Releasing }
 
+@derive(Copy, Eq)
+enum QuickShift { Off, Up, Down }
+
+// Estimated total assist times, including the unloaded gear change.
+const QS_UP_S:f64=0.060
+const QS_DOWN_S:f64=0.075
+
 // Level road, using the vehicle parameters of examples/v2/third.json.
 const EFFICIENCY:f64=0.93
 
 @derive(Copy)
 struct Drive {
-    vehicle:Vehicle, braking:bool, clutch:Clutch, radius:f64,
+    vehicle:Vehicle, braking:bool, clutch:Clutch, quick:QuickShift, radius:f64,
     axle:Axle, transmitted_nm:f64, gear:u64, velocity:f64, load:f64, shift:f64, blocked:f64
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
     let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326, .Mt10 => 0.314 }
-    Drive {axle:still_axle(),clutch:.Auto,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
+    Drive {axle:still_axle(),clutch:.Auto,quick:.Off,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
 
@@ -55,6 +62,7 @@ fn parked(vehicle:Vehicle) -> Drive {
 fn clutch_pedal(mut d:Drive, held:bool) {
     if held {
         d.clutch=.Open
+        d.quick=.Off
         d.shift=0.0
     } else if d.clutch==.Open {
         d.clutch=.Releasing
@@ -63,7 +71,13 @@ fn clutch_pedal(mut d:Drive, held:bool) {
 }
 
 fn clutch_open(d:Drive) -> bool {
-    d.clutch==.Open || d.shift>clutch_ramp(d.vehicle)
+    d.clutch==.Open || (d.quick==.Off && d.shift>clutch_ramp(d.vehicle))
+}
+
+// The clutch stays engaged while the gearbox dogs briefly carry no torque.
+// Leave more time for the crank to spin up into a lower ratio.
+fn between_gears(d:Drive) -> bool {
+    (d.quick==.Up && d.shift>QS_UP_S-0.012) || (d.quick==.Down && d.shift>QS_DOWN_S-0.045)
 }
 
 // Commands are single key-down events. Never select a gear that would
@@ -72,6 +86,7 @@ fn select_gear(mut d:Drive, command:i32, redline:f64) {
     if command==0 {return}
     if command==3 {
         d.gear=0
+        d.quick=.Off
         d.shift=0.0
         d.blocked=0.0
         return
@@ -129,15 +144,18 @@ fn mt10_torque(rpm:f64) -> f64 {
 fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let dt=1.0/LIVE_RATE
     d.shift=std.num.max(0.0,d.shift-dt)
+    if d.shift==0.0 {d.quick=.Off}
     d.blocked=std.num.max(0.0,d.blocked-dt)
     if d.clutch==.Releasing && d.shift==0.0 {d.clutch=.Auto}
     let k=if d.clutch==.Open {0.0} else {ratio(d.gear,d.vehicle)/d.radius}
     let sync=d.velocity*k*30.0/PI
     let bike=d.vehicle==.Mt10
     let restore=if bike {0.035} else if d.vehicle==.Gtr {0.06} else {0.10}
-    let matching=d.clutch==.Auto && d.shift>restore
-    let request=if matching {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
-    let response=if matching && request<r.plate {0.0025} else {0.00055}
+    let matching=d.quick==.Off && d.clutch==.Auto && d.shift>restore
+    let blip=d.quick==.Down && d.shift>0.015
+    let request=if blip {clamp((sync-r.rpm)/650.0,0.0,1.0)}
+        else if matching {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
+    let response=if d.quick==.Down {0.003} else if matching && request<r.plate {0.0025} else {0.00055}
     r.plate+=(request-r.plate)*response
     if r.rpm>=e.redline_rpm {r.cut=true}
     if r.rpm<=e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm {r.cut=false}
@@ -161,7 +179,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
         .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Gtr => 1250.0, .Mt10 => 287.0
     }
     let grip=vehicle_mass*9.81*1.2*0.58/(1.0-1.2*0.18)
-    let drive=if r.cut {0.0} else {r.plate*torque+(1.0-r.plate)*governor}
+    let drive=if r.cut || d.quick==.Up {0.0} else {r.plate*torque+(1.0-r.plate)*governor}
     let drag=loss+coast*(1.0-r.plate)*(if bike {7.0} else {22.0})
     // With a short first gear the tyres can reach their grip limit
     // before the clutch locks. Trim engine torque to prevent a sustained
@@ -188,12 +206,14 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let free=d.velocity+d.axle.input-decel-dt*spring/hub
     let clutch=0.0
     let force=0.0
-    if k>0.0 {
+    let coupled=k>0.0 && !between_gears(d)
+    if coupled {
         // Slip during launch, disengage near idle on a stop and ramp
         // clutch capacity back in over the second half of each shift.
         let launch=(r.rpm-idle_speed-50.0)/(300.0+(if bike {4500.0} else {2100.0})*r.plate)
         let engagement=clamp(std.num.max(launch,(sync-idle_speed+50.0)/300.0),0.0,1.0)
-        let capacity=(if bike {165.0} else {650.0})*engagement*clamp(1.0-d.shift/clutch_ramp(d.vehicle),0.0,1.0)
+        let ramp=if d.quick==.Off {clamp(1.0-d.shift/clutch_ramp(d.vehicle),0.0,1.0)} else {1.0}
+        let capacity=(if bike {165.0} else {650.0})*engagement*ramp
         let slip=omega-k*free
         let gain=if slip>=0.0 {k*EFFICIENCY} else {k/EFFICIENCY}
         let demand=slip/(dt*(1.0/inertia+k*gain/hub))
@@ -206,7 +226,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     d.axle.input=shaft-d.velocity
     d.axle.spin=tread-d.velocity
     d.axle.twist+=(shaft-tread)*dt/d.radius
-    d.axle.slip=if k>0.0 {omega-k*shaft} else {0.0}
+    d.axle.slip=if coupled {omega-k*shaft} else {0.0}
     d.transmitted_nm=clutch
     r.rpm=std.num.max(idle_speed,(omega-dt*clutch/inertia)*30.0/PI)
     r.angle=wrap(r.angle+r.rpm*6.0/LIVE_RATE)

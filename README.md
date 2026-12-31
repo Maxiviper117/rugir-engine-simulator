@@ -39,9 +39,13 @@ Rugir loads the presets from `examples/v2` at launch. Restart after editing thei
 
 Press **Y**, click **MT-10** or launch directly with `./rugir.exe live mt10`. Press **C** to switch between the exhaust outside and the stronger intake at the rider's ears. Tap **A** and hold **W** for a six-speed pull.
 
+For a manual quickshift, tap **E** to engage first, hold **W** and tap **E** again without lifting. Release **W** and tap **Q** to hear the rev-matching blip. **QS UP** and **QS DOWN** appear briefly on the dashboard. Automatic mode uses the same assist. Hold **Shift** to operate the clutch yourself.
+
+The assist follows the [MT-10 owner's manual](https://www.yamahacity.com.au/pub/4a02c700/editor-uploaded-file/B5Y-28199-21%20MT10.pdf#page=21) thresholds of 20 km/h and 2,100 RPM for upshifts or 2,000 RPM for downshifts. Slower changes and neutral use the existing clutch controls. Over-rev protection still blocks unsafe downshifts.
+
 The [CP4](examples/v2/mt10.json) fires at 0°, 270°, 450° and 540° in each 720° cycle. The [uneven firing intervals](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/MT10/Factsheets/2020-MT10_sr-Latn-RS.pdf#page=3) give the four pulses their distinctive rhythm as they travel down separate headers into one collector. Compare it with the evenly spaced inline-four on **1** at idle.
 
-The 2022-inspired preset uses [Yamaha's engine and transmission specifications](https://www.yamaha-motor.co.jp/mc/lineup/mt-10/spec.html) and an estimated torque curve through 112 Nm at 9,000 RPM and 122 kW at 11,500 RPM. The simulation assumes a 75 kg rider, a 1,300 RPM idle, a 12,000 RPM limit and 100 ms shifts. Valve timing, pipe dimensions, inertia and [intake tuning](examples/live/mt10.json) are estimates.
+The 2022-inspired preset uses [Yamaha's engine and transmission specifications](https://www.yamaha-motor.co.jp/mc/lineup/mt-10/spec.html) and an estimated torque curve through 112 Nm at 9,000 RPM and 122 kW at 11,500 RPM. The simulation assumes a 75 kg rider, a 1,300 RPM idle, a 12,000 RPM limit, a 60 ms quickshift cut and a 75 ms downshift assist. Valve timing, pipe dimensions, inertia and [intake tuning](examples/live/mt10.json) are estimates.
 
 ### BMW E46 M3 preset
 

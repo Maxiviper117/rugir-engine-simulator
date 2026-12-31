@@ -348,6 +348,8 @@ static void draw(HDC dest) {
     if (state==3) label(dc,316,221,label_font,red,L"SHIFT BLOCKED");
     else if (state==5) label(dc,316,221,label_font,orange,L"E TO DRIVE");
     else if (state==4) label(dc,316,221,label_font,orange,L"CLUTCH IN");
+    else if (state==6) label(dc,316,221,label_font,orange,L"QS UP");
+    else if (state==7) label(dc,316,221,label_font,orange,L"QS DOWN");
     else if (state==2) label(dc,316,221,label_font,red,L"BRAKING");
     else if (state==1) label(dc,316,221,label_font,orange,L"SHIFTING");
     else label(dc,316,221,label_font,muted,selected ? L"IN GEAR" : L"NEUTRAL");
