@@ -843,5 +843,455 @@
       "description": "Geometry-defined closed quarter-wave side branches at collectors"
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 1,
+                      "maxItems": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 4,
+            "maxItems": 4
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 4,
+                      "maxItems": 4
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 5,
+            "maxItems": 5
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 5,
+                      "maxItems": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 6,
+            "maxItems": 6
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 6,
+                      "maxItems": 6
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 7,
+            "maxItems": 7
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 7,
+                      "maxItems": 7
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 8,
+            "maxItems": 8
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 8,
+                      "maxItems": 8
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 9,
+            "maxItems": 9
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 9,
+                      "maxItems": 9
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 10,
+            "maxItems": 10
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 10,
+                      "maxItems": 10
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 11,
+            "maxItems": 11
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 11,
+                      "maxItems": 11
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 12,
+            "maxItems": 12
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 12,
+                      "maxItems": 12
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 13,
+            "maxItems": 13
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 13,
+                      "maxItems": 13
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 14,
+            "maxItems": 14
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 14,
+                      "maxItems": 14
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 15,
+            "maxItems": 15
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 15,
+                      "maxItems": 15
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cylinders": {
+            "minItems": 16,
+            "maxItems": 16
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mechanical": {
+            "properties": {
+              "modes": {
+                "items": {
+                  "properties": {
+                    "weights": {
+                      "minItems": 16,
+                      "maxItems": 16
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

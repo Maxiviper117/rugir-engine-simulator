@@ -1,0 +1,112 @@
+namespace rugir.coupled
+
+
+// Primitive MUSCL-Hancock for straight, constant-area intake only.
+// Frozen local sound speed, species fraction follows the material derivative.
+fn predict(l:Prim,b:Prim,r:Prim,side:f64,ratio:f64)->Prim {
+    let dr=mc(l.rho,b.rho,r.rho)
+    let du=mc(l.u,b.u,r.u)
+    let dp=mc(l.p,b.p,r.p)
+    let dy=mc(l.y,b.y,r.y)
+    let a=0.5*(side-ratio*b.u)
+    let rho=b.rho+a*dr-0.5*ratio*b.rho*du
+    let u=b.u+a*du-0.5*ratio*dp/b.rho
+    let p=b.p+a*dp-0.5*ratio*b.rho*b.c*b.c*du
+    let y=b.y+a*dy
+    if rho<=0.0001 || p<=100.0 || y<0.0 || y>1.0 {return b}
+    let t=p/(rho*rg(y))
+    if !bounded(t,100.0,4200.0) {return b}
+    let energy=rho*(utherm(t,y)+0.5*u*u)
+    Prim {rho:rho,u:u,p:p,y:y,c:snd(t,y),energy:energy}
+}
+fn internal(ps:Vec<Prim>,j:u64,n:u64,ratio:f64,high:bool)->Gas {
+    let left=ps[j]
+    let right=ps[j+1]
+    let a=if high && j>0 {predict(ps[j-1],left,right,1.0,ratio)} else {left}
+    let b=if high && j+2<n {predict(left,right,ps[j+2],-1.0,ratio)} else {right}
+    hllc(a,b)
+}
+
+// Isolated 300 mm straight runner with matched reservoirs. Do not
+// connect the experimental sealed-volume boundary to engine renders.
+pub fn intake_bench()->Option<str> {
+  let csv="case,muscl,cells,hz,mass_error,product_error,energy_error,delta_pa,min_pa,max_pa,loss650_db\n"
+  for kind in 0..5 {
+   for h in 0..2 {
+    for mesh in 0..4 {
+     let n:u64=if mesh==0 {6} else if mesh==1 {12} else {24}
+     let rate=if mesh==3 {192000.0} else {96000.0}
+     let c=snd(300.0,0.0)
+     let p=101325.0
+     let rho=p/(rg(0.0)*300.0)
+     let dt=1.0/rate
+     let inv=dt*n.to_f64()/0.30
+     let air=reservoir(p,300.0)
+     let state:Vec<Gas>=Vec.filled(n,air)
+     let ps:Vec<Prim>=Vec.filled(n,primitive(air))
+     let ar=0.0
+     let ai=0.0
+     let br=0.0
+     let bi=0.0
+     let drift=0.0
+     let pm=0.0
+     let peak=0.0
+     let low=1e12
+     let comp=0.0
+     let em=0.0
+     for j in 0..n {
+      if kind==3 && j<n/2 {state[j]=reservoir(10.0*p,300.0)}
+      if kind==4 {
+       let y=if j<n/2 {0.0} else {1.0}
+       state[j]=mixgas(p/(rg(y)*800.0),60.0,p,y)
+      }
+     }
+     let count:u64=if mesh==3 {1000} else {500}
+     for i in 0..count {
+      let t=i.to_f64()*dt
+      let x=(t-0.0008)/0.0002
+      let pulse=if kind==0 || kind==1 {5.0*std.f64.exp(-x*x)} else {0.0}
+      for j in 0..n {ps[j]=primitive(state[j])}
+      let incoming=primitive(gas_of(rho+pulse/(c*c),pulse/(rho*c),p+pulse))
+      let rightp=primitive(gas_of(rho+pulse/(c*c),-pulse/(rho*c),p+pulse))
+      let start=if kind==3 || kind==4 {ps[0]} else if kind==1 {primitive(air)} else {incoming}
+      let end=if kind==3 || kind==4 {ps[n-1]} else if kind==1 {rightp} else {primitive(air)}
+      let left=hllc(start,ps[0])
+      let dm= -inv*left.rho
+      let de= -inv*left.energy
+      let dy= -inv*left.prod
+      let flux0=left.rho
+      for j in 0..n {
+       let old=state[j]
+       let right=if j+1==n {hllc(ps[j],end)} else {internal(ps,j,n,inv,h==1)}
+       let next=gas_next(old,left,right,inv,1.0)
+       if !gas_valid(next) {return .None}
+       let press=primitive(next).p
+       pm=std.num.max(pm,std.f64.abs(press-p))
+       peak=std.num.max(peak,press)
+       low=std.num.min(low,press)
+       dm+=next.rho-old.rho
+       dy+=next.prod-old.prod
+       de+=next.energy-old.energy
+       state[j]=next
+       left=right
+      }
+      drift=std.num.max(drift,std.f64.abs(dm+inv*left.rho))
+      comp=std.num.max(comp,std.f64.abs(dy+inv*left.prod))
+      em=std.num.max(em,std.f64.abs(de+inv*left.energy))
+      if kind==0 || kind==1 {
+       let w=2.0*PI*650.0*t
+       let tx=if kind==0 {left.rho*c} else {-flux0*c}
+       ar+=pulse*std.f64.cos(w)
+       ai+=pulse*std.f64.sin(w)
+       br+=tx*std.f64.cos(w)
+       bi+=tx*std.f64.sin(w)
+      }
+     }
+     let loss=if kind<2 {10.0*std.f64.ln((ar*ar+ai*ai)/(br*br+bi*bi))/std.f64.ln(10.0)} else {0.0}
+     csv.push("$kind,$h,$n,$rate,$drift,$comp,$em,$pm,$low,$peak,$loss\n")
+    }
+   }
+  }
+  .Some(csv)
+}

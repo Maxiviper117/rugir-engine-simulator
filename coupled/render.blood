@@ -1,0 +1,327 @@
+namespace rugir.coupled
+
+@derive(std.Json)
+struct Metrics {
+    frames:u64,
+    simulation_rate:u64,
+    combustion_events:u64,
+    limited_steps:u64,
+    peak_cylinder_pa:f64,
+    min_cylinder_pa:f64,
+    peak_temp_k:f64,
+    peak_raw:f64,
+    rms:f64,
+    clipped_samples:u64,
+    peak_stem_raw:f64,
+    min_rpm:f64,
+    max_rpm:f64,
+    final_rpm:f64,
+    mean_indicated_torque_nm:f64,
+    manifold_min_pa:f64,
+    manifold_max_pa:f64,
+    max_mass_balance_error_kg:f64,
+    fuel_kg:f64,
+    heat_j:f64,
+    gas_max_cfl:f64,
+    gas_max_mass_error_kg:f64,
+    gas_wall_energy_j:f64,
+    gas_max_energy_error_j:f64,
+    gas_max_pressure_pa:f64,
+    displacement_cc:f64
+}
+
+struct Rendered {
+    wav:std.bytes.Bytes,
+    exhaust:std.bytes.Bytes,
+    intake:std.bytes.Bytes,
+    mechanical:std.bytes.Bytes,
+    telemetry:str,
+    metrics:Metrics
+}
+
+fn render(e:Engine,s:Scenario,float_output:bool) -> Option<Rendered> needs { std.sys.Stdio } {
+    let rate=(s.sample_rate*s.oversample).to_f64()
+    let dt=1.0/rate
+    let frames=(s.duration_s*s.sample_rate.to_f64()).to_u64()
+    let warm=(s.warmup_s*rate).to_u64()
+    let total=frames*s.oversample+warm
+    let states:Vec<State>=[]
+    let n=e.cylinders.len()
+    for i in 0..n {states.push(initial(e,wrap(-e.cylinders[i].fire_deg)))}
+    let sources:Vec<AcousticSource>=[]
+    let slow:Vec<f64>=Vec.filled(n,0.0)
+    let fast:Vec<f64>=Vec.filled(n,0.0)
+    let random_state=s.seed+87
+    let cross=lowpass_coeff(800.0,rate)
+    let correction_l=0.0
+    let correction_r=0.0
+    let waves=create_acoustics(e,rate)
+    let gas_network=create_gas_network(e,s,dt)
+    let gas_sources:Vec<GasSource>=[]
+    let plenum=e.intake.plenum_l*0.001
+    let manifold_mass=e.intake.ambient_pa*plenum/(rg(0.0)*e.intake.air_temp_k)
+    let throttle_cross=area(e.intake.throttle_diameter_mm*0.001)
+    let angle=0.0
+    let pmix=0.0
+    let pe=manifold_mass*utherm(e.intake.air_temp_k,0.0)
+    let speed=s.timeline[0].rpm
+    let initial_omega=speed*2.0*PI/60.0
+    let kroad=if s.overall_ratio==0.0 {0.0} else {s.radius_m/s.overall_ratio}
+    let jroad=(s.mass_kg+s.wheels_j/(s.radius_m*s.radius_m))*kroad*kroad
+    let je=e.crankshaft.inertia_kg_m2
+    let kinetic=0.5*(je+jroad)*initial_omega*initial_omega
+    let vehicle=initial_omega*kroad
+    // Half the wheel inertia is on the undriven axle.
+    let mass=s.mass_kg+0.5*s.wheels_j/(s.radius_m*s.radius_m)
+    let jr=jroad-mass*kroad*kroad
+    let limiter=false
+    let dfco=false
+    let settle=0.0
+    let bypass=0.0
+    let plate=s.timeline[0].throttle
+    let min_rpm=1000000.0
+    let max_rpm=0.0
+    let key:u64=0
+    let rng=s.seed+1
+    let lp_intake=0.0
+    let dc_intake=0.0
+    let modes=create_mechanical(e,dt)
+    let mechanical_forces:Vec<f64>=Vec.filled(n,0.0)
+    let times:Vec<f64>=Vec.filled(2*n,0.0)
+    let budgets:Vec<f64>=Vec.filled(4*n,0.0)
+    let weights=contact_weights()
+    let intake_coeff=lowpass_coeff(2100.0,rate)
+    let intake_dc_coeff=lowpass_coeff(60.0,rate)
+    let coeff=rugir.filter_coeffs(s.oversample)
+    let taps=coeff.len()
+    let filter:Vec<f64>=Vec.filled(taps*4,0.0)
+    let wav=rugir.wav_header(frames,s.sample_rate,2,float_output)
+    let exhaust=rugir.wav_header(frames,s.sample_rate,2,float_output)
+    let intake=rugir.wav_header(frames,s.sample_rate,1,float_output)
+    let mechanical=rugir.wav_header(frames,s.sample_rate,1,float_output)
+    let fuel=0.0
+    let released=0.0
+    let telemetry="time_s,rpm,throttle,load_nm,fuel_cut,crank_deg,manifold_pa,indicated_torque_nm,running_peak_cylinder_pa,pedal,limiter,dfco,speed_m_s,fuel_kg,heat_j\n"
+    let peak=0.0
+    let pmin=10000000.0
+    let tmax=0.0
+    let max_raw=0.0
+    let peak_stem=0.0
+    let sum_squares=0.0
+    let clipped:u64=0
+    let work_out=0.0
+    let rotations=0.0
+    let window_work=0.0
+    let window_rot=0.0
+    let written:u64=0
+    let manifold_min=100000000.0
+    let manifold_max=0.0
+    let mass_error=0.0
+    let events_start:u64=0
+    let limited_start:u64=0
+    for tick in 0..total {
+        let active=tick>=warm
+        let elapsed=if active {(tick-warm).to_f64()*dt} else {0.0}
+        while key+1<s.timeline.len()-1 && elapsed>=s.timeline[key+1].time_s {key+=1}
+        let p=s.timeline[key]
+        let q=s.timeline[key+1]
+        let blend=clamp((elapsed-p.time_s)/(q.time_s-p.time_s),0.0,1.0)
+        let rpm=if active && s.rpm_mode=="dynamic" {speed} else {p.rpm+(q.rpm-p.rpm)*blend}
+        let load=p.load_nm+(q.load_nm-p.load_nm)*blend
+        if rpm>=e.redline_rpm {limiter=true}
+        if rpm<e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm {limiter=false}
+        let pedal=p.throttle+(q.throttle-p.throttle)*blend*blend*(3.0-2.0*blend)
+        // Overdamped plate actuator with an independent hard slew limit.
+        plate+=clamp((pedal-plate)*(1.0-std.f64.exp(-dt/s.plate_tau_s)),-s.plate_slew_per_s*dt,s.plate_slew_per_s*dt)
+        let throttle=plate
+        let delta=rpm*6.0*dt
+        let yi=pmix/manifold_mass
+        let ti=invert(pe/manifold_mass,yi,false)
+        if !bounded(ti,100.0,4200.0) || !bounded(yi,-0.00001,1.00001) {return .None}
+        let intake_p=manifold_mass*rg(yi)*ti/plenum
+        // Generic overrun controller. The release delay qualifies actual closure.
+        if active && s.overrun && pedal<0.01 && throttle<0.025 && rpm>s.dfco_enter_rpm {
+            settle+=dt
+            if settle>=s.dfco_delay_s {dfco=true}
+        } else {settle=0.0}
+        if pedal>=0.015 || rpm<s.dfco_resume_rpm {dfco=false}
+        let target=if active && pedal<0.015 {clamp((1250.0-rpm)/400.0,0.0,1.0)*0.006} else {0.0}
+        bypass+=(target-bypass)*(1.0-std.f64.exp(-dt/0.05))
+        let throttle_area=throttle_cross*0.75*bypass+throttle_cross*(e.intake.idle_area_fraction+(1.0-e.intake.idle_area_fraction)*(1.0-std.f64.cos(throttle*PI*0.5)))*0.75
+        let throttle_flow=if intake_p<e.intake.ambient_pa {nozzle(e.intake.ambient_pa,e.intake.air_temp_k,0.0,intake_p,throttle_area)} else {-nozzle(intake_p,ti,yi,e.intake.ambient_pa,throttle_area)}
+        let plh=throttle_flow*(if throttle_flow>=0.0 {enthal(e.intake.air_temp_k,0.0)} else {enthal(ti,yi)})
+        let ply=std.num.min(0.0,throttle_flow)*yi
+        let flow=0.0
+        let step_work=0.0
+        sources.clear()
+        gas_sources.clear()
+        if tick==warm {
+            for i in 0..n {events_start+=states[i].events
+                limited_start+=states[i].limited}
+        }
+        for i in 0..n {
+            let cylinder=e.cylinders[i]
+            let port=gas_port(gas_network,i)
+            let exhaust_p=port.p
+            let exhaust_temp=port.p/(port.rho*rg(port.y))
+            let result=thermodynamic_step(e,cylinder,states[i],angle,delta,dt,intake_p,ti,yi,port.y,exhaust_p,exhaust_temp,port.u,p.fuel_cut || limiter || dfco,s.seed)
+            let face_temp=invert(result.face.h-result.face.u*result.face.u*0.5,result.yo,true)
+            if port.c<=0.0 || std.f64.abs(port.u)>=port.c || result.face.p<=0.0 ||
+               !bounded(result.face.err,-1e-6,1e-6) || result.face.h<=0.0 ||
+               !bounded(face_temp,100.0,4200.0) || std.f64.abs(result.face.u)>=snd(face_temp,result.yo) {
+                std.sys.Stdio.eprintln("invalid exhaust face at $elapsed s, residual ${result.face.err}")
+                return .None
+            }
+            let yf=1.0-result.state.fresh/result.state.mass
+            if !bounded(yf,-0.00001,1.00001) {return .None}
+            let temp=invert(result.state.energy/result.state.mass,yf,false)
+            plh-=result.ih
+            ply-=result.intake_flow*result.yi
+            if !bounded(result.state.mass,0.000000001,0.1) || !bounded(result.pressure,1.0,35000000.0) || !bounded(temp,100.0,4200.0) {
+                std.sys.Stdio.eprintln("invalid cylinder state at $elapsed s, temperature $temp K")
+                return .None
+            }
+            let residual=std.f64.abs(result.state.mass-states[i].mass-result.added-(result.intake_flow-result.exhaust_flow)*dt)
+            mass_error=std.num.max(mass_error,residual)
+            if active {
+                fuel+=result.added
+                released+=result.release
+            }
+            states[i]=result.state
+            flow+=result.intake_flow
+            mechanical_forces[i]=(result.pressure-e.intake.ambient_pa)*area(e.bore_mm*0.001)
+            step_work+=result.work
+            // Fluctuations drive acoustics only. Keep the gas mass and energy fluxes unchanged.
+            let excitation=result.exhaust_flow
+            {
+                // Valve shear-layer fluctuation. Normalize difference of two
+                // one-poles for stationary unit RMS, uniform innovations.
+                random_state=(random_state*48271)%2147483647
+                let z=random_state.to_f64()/1073741823.5-1.0
+                let curtain=valve_area(e.exhaust_valve,wrap(angle+delta-cylinder.fire_deg))
+                let rho=if excitation>0.0 {result.pressure/(rg(yf)*temp)} else {port.rho}
+                let c=if excitation>0.0 {snd(temp,yf)} else {port.c}
+                let mach=clamp(std.f64.abs(excitation)/(c*rho*std.num.max(curtain,0.0000001)),0.0,1.0)
+                let diameter=std.f64.sqrt(4.0*curtain/PI)
+                let freq=clamp(0.2*mach*c/std.num.max(diameter,0.003),200.0,10000.0)
+                let h=lowpass_coeff(2.0*freq,rate)
+                let l=lowpass_coeff(0.5*freq,rate)
+                fast[i]+=h*(z-fast[i])
+                slow[i]+=l*(z-slow[i])
+                let norm=std.f64.sqrt(3.0/(h/(2.0-h)+l/(2.0-l)-2.0*h*l/(h+l-h*l)))
+                excitation*=1.0+0.10*mach*clamp((fast[i]-slow[i])*norm,-4.0,4.0)
+            }
+            sources.push(AcousticSource {exhaust_flow:excitation,valve_open:result.valve_open})
+            gas_sources.push(GasSource {y:result.yo,momflux:result.face.p+result.face.m*result.face.u/gas_network.tubes[i].cross,mass_flow:result.exhaust_flow,enthalpy:result.exhaust_enthalpy})
+            if active {
+                peak=std.num.max(peak,result.pressure)
+                pmin=std.num.min(pmin,result.pressure)
+                tmax=std.num.max(tmax,temp)
+            }
+        }
+        pe+=dt*plh
+        pmix+=dt*ply
+        manifold_mass+= (throttle_flow-flow)*dt
+        // Reject an unstable time step rather than hiding it with a state clamp.
+        if !bounded(manifold_mass,0.00000001,1.0) {return .None}
+        if active {
+            manifold_min=std.num.min(manifold_min,intake_p)
+            manifold_max=std.num.max(manifold_max,intake_p)
+        }
+        // Parallel acoustic solve. Complementary split LP(gas) + HP(duct).
+        let .Some(resolved)=gas_network_higher(e,mut gas_network,gas_sources,dt,0.0) else {return .None}
+        let detail=advance_waveguide(e,mut waves,sources,rate)
+        correction_l+=cross*(resolved.0-detail.0-correction_l)
+        correction_r+=cross*(resolved.1-detail.1-correction_r)
+        let sound=(detail.0+correction_l,detail.1+correction_r)
+        // Intake mouth flow/pressure ripple and mechanical pressure forcing.
+        // Seeded airflow turbulence is modulated by actual throttle flow.
+        rng=(rng*48271)%2147483647
+        let noise=rng.to_f64()/1073741823.5-1.0
+        let raw_intake=throttle_flow*95000.0*(1.0+noise*0.035)
+        dc_intake+=intake_dc_coeff*(raw_intake-dc_intake)
+        lp_intake+=intake_coeff*(raw_intake-dc_intake-lp_intake)
+        let at=tick%taps
+        filter[at]=sound.0
+        filter[taps+at]=sound.1
+        filter[2*taps+at]=lp_intake
+        filter[3*taps+at]=structural_audio(e,mut modes,mechanical_forces,mut times,mut budgets,angle,delta,dt,weights)*100000.0/30.0
+        if active {
+            min_rpm=std.num.min(min_rpm,rpm)
+            max_rpm=std.num.max(max_rpm,rpm)
+            if s.rpm_mode=="dynamic" {
+                let omega=rpm*2.0*PI/60.0
+                let resistance=load+e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*omega
+                let da=delta*PI/180.0
+                let shaft=step_work/da-resistance
+                let v=vehicle
+                let road=if s.overall_ratio==0.0 {0.0} else {s.mass_kg*9.81*s.crr+0.5*1.20*s.cda*v*v}
+                // Impulse to end tick at zero relative velocity, then project onto grip cone.
+                let request=road+mass*(omega*kroad-v)/dt
+                let eff=if jroad*shaft+je*request*kroad>=0.0 {s.eta} else {1.0/s.eta}
+                let trial=(eff*shaft-request*kroad)/(jroad+eff*je)
+                let h=s.mu*s.height_over_wb*s.mass_kg/mass
+                let normal=s.mu*s.mass_kg*9.81*s.rear_fraction-h*road
+                let tractive=clamp(request+mass*kroad*trial,-normal/(1.0+h),normal/(1.0-h))
+                let eta=if jr*shaft+je*tractive*kroad>=0.0 {s.eta} else {1.0/s.eta}
+                let accel=(eta*shaft-tractive*kroad)/(jr+eta*je)
+                let input=shaft-je*accel
+                let loss=if s.overall_ratio==0.0 {0.0} else {(1.0-eta)*input}
+                if normal<=0.0 || loss< -0.000001 {return .None}
+                if s.overall_ratio==0.0 {
+                    kinetic+=step_work-resistance*da
+                } else {
+                    vehicle+=(tractive-road)*dt/mass
+                    let nextomega=omega+dt*accel
+                    if vehicle<=0.0 || nextomega<=0.0 {return .None}
+                    kinetic=0.5*(je+jr)*nextomega*nextomega+0.5*mass*vehicle*vehicle
+                }
+                if !std.f64.is_finite(kinetic) || kinetic<=0.0 {return .None}
+                speed=if s.overall_ratio==0.0 {std.f64.sqrt(2.0*kinetic/je)*60.0/(2.0*PI)} else {(omega+dt*accel)*60.0/(2.0*PI)}
+                if !bounded(speed,180.0,e.redline_rpm*1.15) {return .None}
+            } else {speed=rpm}
+            work_out+=step_work
+            rotations+=delta*PI/180.0
+            window_work+=step_work
+            window_rot+=delta*PI/180.0
+            if (tick-warm)%s.oversample==s.oversample-1 {
+                let divisor=30.0
+                let l=rugir.filtered(filter,coeff,at,0)*s.output_gain/divisor
+                let r=rugir.filtered(filter,coeff,at,1)*s.output_gain/divisor
+                let i=rugir.filtered(filter,coeff,at,2)*s.output_gain*s.intake_gain/100000.0
+                let m=rugir.filtered(filter,coeff,at,3)*s.output_gain*s.mechanical_gain/100000.0
+                let mixl=l+i+m
+                let mixr=r+i+m
+                if !std.f64.is_finite(mixl) || !std.f64.is_finite(mixr) {return .None}
+                max_raw=std.num.max(max_raw,std.num.max(std.f64.abs(mixl),std.f64.abs(mixr)))
+                sum_squares+=mixl*mixl+mixr*mixr
+                peak_stem=std.num.max(peak_stem,std.num.max(std.num.max(std.f64.abs(l),std.f64.abs(r)),std.num.max(std.f64.abs(i),std.f64.abs(m))))
+                if std.f64.abs(mixl)>1.0 {clipped+=1}
+                if std.f64.abs(mixr)>1.0 {clipped+=1}
+                rugir.write_sample(mut wav,mixl,float_output)
+                rugir.write_sample(mut wav,mixr,float_output)
+                rugir.write_sample(mut exhaust,l,float_output)
+                rugir.write_sample(mut exhaust,r,float_output)
+                rugir.write_sample(mut intake,i,float_output)
+                rugir.write_sample(mut mechanical,m,float_output)
+
+                written+=1
+                if written%(s.sample_rate/100)==0 {
+                    let torque=window_work/window_rot
+                    telemetry.push("$elapsed,$rpm,$throttle,$load,${p.fuel_cut || limiter || dfco},$angle,$intake_p,$torque,$peak,$pedal,$limiter,$dfco,$vehicle,$fuel,$released\n")
+                    window_work=0.0
+                    window_rot=0.0
+                }
+            }
+        }
+        angle=wrap(angle+delta)
+    }
+    let events:u64=0
+    let limited:u64=0
+    for i in 0..n {events+=states[i].events
+        limited+=states[i].limited}
+    let metrics=Metrics {frames:written,simulation_rate:rate.to_u64(),combustion_events:events-events_start,limited_steps:limited-limited_start,
+        peak_cylinder_pa:peak,min_cylinder_pa:pmin,peak_temp_k:tmax,peak_raw:max_raw,rms:std.f64.sqrt(sum_squares/(written*2).to_f64()),clipped_samples:clipped,peak_stem_raw:peak_stem,min_rpm:min_rpm,max_rpm:max_rpm,final_rpm:speed,
+        mean_indicated_torque_nm:work_out/rotations,manifold_min_pa:manifold_min,manifold_max_pa:manifold_max,max_mass_balance_error_kg:mass_error,fuel_kg:fuel,heat_j:released,gas_max_cfl:gas_network.max_cfl,gas_max_mass_error_kg:gas_network.max_mass_error,gas_wall_energy_j:gas_network.wall_energy_total,gas_max_energy_error_j:gas_network.max_energy_error,gas_max_pressure_pa:gas_network.max_pipe_pressure,displacement_cc:area(e.bore_mm*0.001)*e.stroke_mm*0.001*n.to_f64()*1000000.0}
+    .Some(Rendered {wav:move wav,exhaust:move exhaust,intake:move intake,mechanical:move mechanical,telemetry:move telemetry,metrics:metrics})
+}

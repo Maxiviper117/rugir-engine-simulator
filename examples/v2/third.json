@@ -1,0 +1,81 @@
+{
+  "schema_version": 2,
+  "duration_s": 8.0,
+  "warmup_s": 0.35,
+  "sample_rate": 48000,
+  "oversample": 2,
+  "output_gain": 0.003,
+  "intake_gain": 0.25,
+  "mechanical_gain": 0.1,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0,
+      "rpm": 3000,
+      "throttle": 0.075,
+      "load_nm": 0,
+      "fuel_cut": false
+    },
+    {
+      "time_s": 0.3,
+      "rpm": 3000,
+      "throttle": 0.075,
+      "load_nm": 0,
+      "fuel_cut": false
+    },
+    {
+      "time_s": 0.85,
+      "rpm": 3000,
+      "throttle": 0.24,
+      "load_nm": 0,
+      "fuel_cut": false
+    },
+    {
+      "time_s": 1.4,
+      "rpm": 3000,
+      "throttle": 1,
+      "load_nm": 0,
+      "fuel_cut": false
+    },
+    {
+      "time_s": 6.65,
+      "rpm": 3000,
+      "throttle": 1,
+      "load_nm": 0,
+      "fuel_cut": false
+    },
+    {
+      "time_s": 7.05,
+      "rpm": 3000,
+      "throttle": 0,
+      "load_nm": 0,
+      "fuel_cut": false
+    },
+    {
+      "time_s": 8.0,
+      "rpm": 3000,
+      "throttle": 0,
+      "load_nm": 0,
+      "fuel_cut": false
+    }
+  ],
+  "rpm_mode": "dynamic",
+  "exhaust_solver": "gasdynamics-rk2",
+  "cell_size_m": 0.05,
+  "mass_kg": 1380,
+  "radius_m": 0.321,
+  "wheels_j": 5.6,
+  "eta": 0.93,
+  "cda": 0.65,
+  "crr": 0.013,
+  "mu": 1.2,
+  "rear_fraction": 0.58,
+  "height_over_wb": 0.18,
+  "overrun": true,
+  "overall_ratio": 6.222,
+  "plate_tau_s": 0.025,
+  "plate_slew_per_s": 10,
+  "dfco_enter_rpm": 2200,
+  "dfco_resume_rpm": 1650,
+  "dfco_delay_s": 0.06
+}

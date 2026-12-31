@@ -1,0 +1,76 @@
+name: Physics CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Physics / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [coupled, migration]
+    env:
+      BLOOD_CC: /usr/bin/clang-19
+      LEGACY_SHA: be4e0652ee42776776275e06394e6c4cff894dca
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Clang 19 and Python 3.12 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19 python3.12-venv
+          "$BLOOD_CC" --version
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install --only-binary=:all: --require-hashes -r scripts/ci-requirements.txt
+          python -m pip check
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Verify and install Blood 0.0.23
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --silent --show-error --retry 3 --proto '=https' \
+            https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o blood.tgz
+          echo '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood.tgz' | sha256sum -c -
+          mkdir blood-bin
+          tar -xzf blood.tgz -C blood-bin
+          ./blood-bin/blood --version
+          echo "$RUNNER_TEMP/blood-bin" >> "$GITHUB_PATH"
+
+      - name: Check native code and valve contact
+        if: matrix.suite == 'coupled'
+        run: |
+          blood check
+          blood test
+          blood lint
+          python scripts/check_contact.py
+
+      - name: Build release
+        run: blood build --release --opt 3 -o rugir
+
+      - name: Verify coupled physics and full dynamic drives
+        if: matrix.suite == 'coupled'
+        run: python scripts/verify_coupled.py --full
+
+      - name: Verify original fixtures and compare fresh legacy build
+        if: matrix.suite == 'migration'
+        shell: bash
+        run: |
+          python scripts/verify.py
+          legacy="$RUNNER_TEMP/legacy"
+          mkdir "$legacy"
+          git archive "$LEGACY_SHA" | tar -x -C "$legacy"
+          (cd "$legacy" && blood build --release --opt 3 -o rugir)
+          python scripts/verify_migration.py --legacy "$legacy/rugir"

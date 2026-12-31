@@ -1,5 +1,7 @@
 # Research and validation
 
+The [v2 coupled baseline](coupled.md) has separate regression results, a fuel and heat ledger and a record of the failed runner boundary. The results below describe the preserved v1 path.
+
 Rugir is an original experimental Blood implementation. The original MIT-licensed [AngeTheGreat Engine Simulator](https://github.com/ange-yaghi/engine-sim) was used independently as a headless comparison oracle, not copied into this repository. Original reference source revision: `85f7c3b959a908ed5232ede4f1a4ac7eafe6b630`. Reference flow coefficients and engine specs are approximate; its pressure and acoustic metrics are not measured physical truth.
 
 ## Controlled numerical tests

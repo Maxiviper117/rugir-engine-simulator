@@ -21,5 +21,67 @@ mechanical=obj(dict(model={"enum":["legacy","modal"]},valve_mass_kg=number(.005,
 engine=obj(dict(schema_version={"const":1},name=dict(type="string",minLength=1,maxLength=128),bore_mm=number(30,150,"Cylinder bore"),stroke_mm=number(25,160,"Stroke"),rod_mm=number(17.5,400,"Rod length; runtime also requires >= 0.7 stroke"),compression_ratio=number(5,20,"Geometric compression ratio"),redline_rpm=number(1000,20000,"Maximum commanded RPM"),intake_valve=valve,exhaust_valve=valve,combustion=comb,intake=intake,turbo=turbo,crankshaft=crankshaft,mechanical=mechanical,cylinders=arr(cyl,1,16,"Explicit firing phase, acoustic bank and primary geometry; runtime checks unique IDs"),exhaust_banks=arr(exh,1,4,"Each bank must own at least one cylinder"),resonators=arr(resonator,0,12,"Geometry-defined closed quarter-wave side branches at collectors")))
 point=obj(dict(time_s=number(0,60,"Strictly increasing time; endpoints match duration"),rpm=number(300,20000,"Externally prescribed crank speed, bounded by engine redline"),throttle=number(0,1,"Commanded throttle fraction"),fuel_cut=dict(type="boolean",description="Disable heat release at subsequent ignition events"),load_nm=number(0,2000,"Opposing shaft torque in dynamic mode")))
 scenario=obj(dict(schema_version={"const":1},rpm_mode={"enum":["prescribed","dynamic"],"description":"Prescribed externally controlled RPM or torque-integrated crankshaft. Dynamic mode uses first RPM as initial speed."},exhaust_solver={"enum":["waveguide","gasdynamics","gasdynamics-rk2","gasdynamics-weno"],"description":"Linear waveguide or coupled nonlinear conservative finite-volume HLLC ducts"},cell_size_m=number(.005,.12,"Target finite-volume cell size in metres; resolution and timestep checked by CFL"),duration_s=number(.1,60,"Output duration"),warmup_s=number(.1,5,"Initial state settling time not written to audio"),sample_rate={"enum":[44100,48000]},oversample={"enum":[2,4,8,16],"description":"Solver rate multiplier; 4 recommended for extreme RPM"},output_gain=number(.001,10,"Fixed gain for entire session; no automatic per-file normalization"),intake_gain=number(0,2,"Intake stem contribution"),mechanical_gain=number(0,2,"Mechanical stem contribution"),seed=integer(0,2147483646,"Deterministic turbulence seed"),timeline=arr(point,2,2048,"Linear interpolation of RPM and throttle; fuel-cut is piecewise constant")))
-save('engine.schema.json',engine,"Engine Lab engine v1")
+# Draft 2020-12 cannot refer to the length of another array directly.
+# Enumerate the finite cylinder counts for both renderer generations.
+def check_modes(schema):
+    rules = []
+    for n in range(1, 17):
+        size = dict(minItems=n, maxItems=n)
+        mode = dict(properties=dict(weights=size))
+        mech = dict(properties=dict(modes=dict(items=mode)))
+        rules.append({"if": dict(properties=dict(cylinders=size)),
+                      "then": dict(properties=dict(mechanical=mech))})
+    return dict(schema, allOf=rules)
+
+save('engine.schema.json',check_modes(engine),"Engine Lab engine v1")
 save('scenario.schema.json',scenario,"Engine Lab render scenario v1")
+
+# V2 is an explicit migration. Rebuild the required lists after removing
+# inactive parameters, without modifying the version-one contract.
+from copy import deepcopy
+
+def revised(base, remove=(), **changes):
+    fields = deepcopy(base["properties"])
+    for key in remove:
+        del fields[key]
+    fields.update(changes)
+    return obj(fields)
+
+rich = revised(comb, ["efficiency"], model={"const":"wiebe"},
+               air_fuel_ratio={"const":13.4}, fuel_lhv_j_kg={"const":44000000},
+               cycle_variation=number(0,.25,"Seeded burn duration variability"))
+seat = revised(mechanical, model={"const":"modal"}, restitution={"const":.1},
+               contact={"enum":["finite","fractional"]},
+               stiffness_n_m=number(1e7,5e8,"Effective valve stiffness N/m for finite contact"))
+bank = revised(exh, ["open_reflection","radiation_pressure_mix","radiation_source"],
+               outlet_model={"const":"radiation"}, pipe_wall_model={"const":"physical"},
+               jet_model={"const":"strouhal"},
+               start_m=number(.05,4.9,"Distance from collector to chamber"),
+               chamber_m=number(.05,4.9,"Middle section length"),
+               chamber_id=number(.02,.18,"Chamber inside diameter in metres"),
+               outlet_diameter_m=number(.02,.18,"Must equal bank diameter"),
+               diameter_m=number(.02,.18,"Pipe ID in metres"))
+v2 = revised(engine, ["turbo"], schema_version={"const":2}, combustion=rich, mechanical=seat,
+             cylinders=arr(revised(cyl, fuel_trim={"const":1}),1,16,"Frozen rich mixture"),
+             exhaust_banks=arr(bank,1,4,"Segmented tailpipes"),
+             resonators=arr(resonator,0,0,"Reserved, must be empty"))
+drive = revised(scenario, schema_version={"const":2}, exhaust_solver={"const":"gasdynamics-rk2"},
+                overrun={"type":"boolean","description":"Enable overrun fuel cut"},
+                overall_ratio={"anyOf":[{"const":0},number(1,25,"Engine to wheel ratio including final drive")]},
+                plate_tau_s=number(.005,.5,"Plate time constant"),
+                plate_slew_per_s=number(1,100,"Full travels per second"),
+                dfco_enter_rpm=number(550,8000,"At least 50 rpm above resume"),
+                dfco_resume_rpm=number(500,5000,"Fuel restore threshold"),
+                dfco_delay_s=number(0,1,"Closed plate settling time"),
+                mass_kg=number(500,3000,"Total rolling mass"),
+                radius_m=number(.2,.5,"Rolling radius"),
+                wheels_j=number(0,20,"Sum of wheel inertia in kg m²"),
+                eta=number(.5,1,"Transmission efficiency"),
+                cda=number(0,2,"Drag area in m²"),
+                crr=number(0,.06,"Rolling resistance coefficient"),
+                mu=number(.1,2,"Grip coefficient"),
+                rear_fraction=number(.2,.8,"Static rear axle fraction"),
+                height_over_wb=number(0,.35,"CG height / wheelbase"),
+                timeline=arr(point,2,2048,"Smooth pedal, linear RPM/load, stepped fuel cut"))
+save("engine-v2.schema.json",check_modes(v2),"Rugir coupled NA engine v2")
+save("scenario-v2.schema.json",drive,"Rugir driving scenario v2")

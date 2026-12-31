@@ -1,0 +1,110 @@
+namespace rugir.coupled
+// NASA7 coefficients reduced by mass to two frozen endpoints. y is product mass fraction.
+fn rg(y:f64)->f64 {288.18654061766136+9.575687094411819*y}
+fn cap(t:f64,y:f64)->f64 {
+    let x=t*0.001
+    if t<=1000.0 {return (979.9239561401349 + x*(139.14383260478698 + x*(-306.01128440101644 + x*(698.1138109408607 + x*-360.16795056077336)))) + y*(21.88539470173248 + x*(298.5182544044625 + x*(-413.55746893759687 + x*(325.49808113091933 + x*-93.34961309730596))))}
+    (864.9655192758979 + x*(428.5188741320142 + x*(-175.2995395066943 + x*(35.66727302328197 + x*-2.8494371042937723)))) + y*(33.366671902554685 + x*(132.03055389641662 + x*(-25.50434298759089 + x*(-1.5407074791452544 + x*0.6424509387434587))))
+}
+fn enthal(t:f64,y:f64)->f64 {
+    let x=t*0.001
+    if t<=1000.0 {return (33732.76559246896 + x*(979923.956140135 + x*(69571.9163023935 + x*(-102003.76146700548 + x*(174528.4527352152 + x*-72033.59011215468))))) + y*(-14017.982212283474 + x*(21885.39470173244 + x*(149259.12720223126 + x*(-137852.48964586563 + x*(81374.52028272982 + x*-18669.922619461184)))))}
+    (54581.0318497502 + x*(864965.5192758979 + x*(214259.4370660071 + x*(-58433.17983556477 + x*(8916.818255820494 + x*-569.8874208587545))))) + y*(-8645.166797111626 + x*(33366.67190255469 + x*(66015.27694820828 + x*(-8501.447662530285 + x*(-385.17686978631355 + x*128.4901877486917)))))
+}
+fn st(t:f64,y:f64)->f64 {
+    let x=t*0.001
+    if t<=1000.0 {return ((1146.2754673182312 + x*(139.14383260478698 + x*(-153.00564220050822 + x*(232.7046036469536 + x*-90.04198764019334)))) + 979.9239561401349*std.f64.ln(x)) + y*((-47.33641994997811 + x*(298.5182544044625 + x*(-206.77873446879843 + x*(108.4993603769731 + x*-23.33740327432649)))) + 21.88539470173248*std.f64.ln(x))}
+    ((923.030437618916 + x*(428.5188741320142 + x*(-87.64976975334714 + x*(11.889091007760657 + x*-0.7123592760734431)))) + 864.9655192758979*std.f64.ln(x)) + y*((10.639631110740538 + x*(132.03055389641662 + x*(-12.752171493795444 + x*(-0.5135691597150842 + x*0.16061273468586468)))) + 33.366671902554685*std.f64.ln(x))
+}
+fn utherm(t:f64,y:f64)->f64 {enthal(t,y)-rg(y)*t}
+fn snd(t:f64,y:f64)->f64 {let cp=cap(t,y);std.f64.sqrt(t*rg(y)*cp/(cp-rg(y)))}
+fn invert(target:f64,y:f64,h:bool)->f64 {
+ let r=if h {0.0} else {rg(y)}
+ let lo=100.0
+ let hi=4200.0
+ let t=300.0+(target-enthal(300.0,y)+r*300.0)/(1120.0-r+85.0*y)
+ if t<=lo || t>=hi {t=0.5*(lo+hi)}
+ for j in 0..32 {
+  let d=enthal(t,y)-r*t-target
+  if std.f64.abs(d)<0.0000001 {return t}
+  if d<0.0 {lo=t} else {hi=t}
+  let z=t-d/(cap(t,y)-r)
+  t=if z>lo && z<hi {z} else {0.5*(lo+hi)}
+ }
+ if std.f64.abs(enthal(t,y)-r*t-target)<0.001 {t} else {-1.0}
+}
+fn isent(t:f64,y:f64,ds:f64,volume_mode:bool)->f64 {
+ let r=if volume_mode {rg(y)} else {0.0}
+ let z=t*std.f64.exp(ds/(cap(t,y)-r))
+ let goal=st(t,y)
+ for j in 0..6 {
+  let d=st(z,y)-goal-r*std.f64.ln(z/t)-ds
+  if std.f64.abs(d)<1e-10 {return z}
+  z-=d*z/(cap(z,y)-r)
+ }
+ z
+}
+fn throat(t:f64,y:f64)->f64 {
+ let z=t*0.84
+ let h=enthal(t,y)
+ for j in 0..7 {
+  let c=snd(z,y)
+  let d=enthal(z,y)+0.5*c*c-h
+  if std.f64.abs(d)<0.000001 {return z}
+  z-=d/(cap(z,y)+0.5*c*c/z)
+ }
+ z
+}
+fn nozzle(p:f64,t:f64,y:f64,pd:f64,a:f64)->f64 {
+ if pd>=p || a<=0.0 {return 0.0}
+ let sonic=throat(t,y)
+ let crit=p*std.f64.exp((st(sonic,y)-st(t,y))/rg(y))
+ if pd<=crit {return a*crit*snd(sonic,y)/(rg(y)*sonic)}
+ let z=isent(t,y,rg(y)*std.f64.ln(pd/p),false)
+ a*pd*std.f64.sqrt(std.num.max(0.0,2.0*(enthal(t,y)-enthal(z,y))))/(rg(y)*z)
+}
+// Frozen simple wave du = cp/c dT. Composite Simpson with midpoint.
+fn jump(t:f64,z:f64,y:f64)->f64 {
+ let m=0.5*(t+z)
+ (z-t)*(cap(t,y)/snd(t,y)+4.0*cap(m,y)/snd(m,y)+cap(z,y)/snd(z,y))/6.0
+}
+fn chart(t:f64,y:f64,dv:f64)->f64 {
+ let z=t+dv*snd(t,y)/cap(t,y)
+ for j in 0..5 {
+  let d=jump(t,z,y)-dv
+  if std.f64.abs(d)<1e-9 {return z}
+  z-=d*snd(z,y)/cap(z,y)
+ }
+ z
+}
+
+test "sensible energy, enthalpy and isentrope round trips" {
+    for i in 0..3 {
+        let y=i.to_f64()*0.5
+        for j in 0..33 {
+            let t=300.0+100.0*j.to_f64()
+            assert std.f64.abs(invert(utherm(t,y),y,false)-t)<1e-8
+            assert std.f64.abs(invert(enthal(t,y),y,true)-t)<1e-8
+            assert cap(t,y)>rg(y) && snd(t,y)>300.0
+        }
+        let ds=rg(y)*std.f64.ln(11.3)
+        let hot=isent(300.0,y,ds,true)
+        assert hot>650.0 && hot<810.0
+        assert std.f64.abs(isent(hot,y,-ds,true)-300.0)<1e-6
+        assert nozzle(200000.0,800.0,y,20000.0,0.0001)==nozzle(200000.0,800.0,y,50000.0,0.0001)
+    }
+}
+
+// Generated independently with Cantera 3.2 GRI 3.0 at 1 atm. The two
+// integrated polynomial branches join continuously at 1000 K, so allow
+// for the small NASA polynomial reference offset above the join.
+test "frozen air and rich product endpoints agree with Cantera" {
+    assert std.f64.abs(cap(300.0,0.0)-1010.05780282134)<1e-6
+    assert std.f64.abs(cap(2700.0,1.0)-1502.38023959650)<1e-6
+    assert std.f64.abs(utherm(3500.0,0.0)-3231427.313627)<1.0
+    assert std.f64.abs(utherm(2700.0,1.0)-2783273.747015)<1.0
+    assert std.f64.abs(snd(300.0,0.0)-347.80891678)<1e-6
+    assert std.f64.abs(snd(3500.0,1.0)-1137.32654556)<1e-6
+    assert std.f64.abs(44000000.0*(1.0-RICH_FRACTION)-6707842.566974)<1e-5
+    assert std.f64.abs(246000.0+300.0*(14.4*rg(1.0)-13.4*rg(0.0))-FUEL_REFERENCE)<1e-6
+}

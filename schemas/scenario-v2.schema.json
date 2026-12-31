@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rugir driving scenario v2",
+  "type": "object",
+  "description": "",
+  "required": [
+    "schema_version",
+    "rpm_mode",
+    "exhaust_solver",
+    "cell_size_m",
+    "duration_s",
+    "warmup_s",
+    "sample_rate",
+    "oversample",
+    "output_gain",
+    "intake_gain",
+    "mechanical_gain",
+    "seed",
+    "timeline",
+    "overrun",
+    "overall_ratio",
+    "plate_tau_s",
+    "plate_slew_per_s",
+    "dfco_enter_rpm",
+    "dfco_resume_rpm",
+    "dfco_delay_s",
+    "mass_kg",
+    "radius_m",
+    "wheels_j",
+    "eta",
+    "cda",
+    "crr",
+    "mu",
+    "rear_fraction",
+    "height_over_wb"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "rpm_mode": {
+      "enum": [
+        "prescribed",
+        "dynamic"
+      ],
+      "description": "Prescribed externally controlled RPM or torque-integrated crankshaft. Dynamic mode uses first RPM as initial speed."
+    },
+    "exhaust_solver": {
+      "const": "gasdynamics-rk2"
+    },
+    "cell_size_m": {
+      "type": "number",
+      "minimum": 0.005,
+      "maximum": 0.12,
+      "description": "Target finite-volume cell size in metres; resolution and timestep checked by CFL"
+    },
+    "duration_s": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 60,
+      "description": "Output duration"
+    },
+    "warmup_s": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 5,
+      "description": "Initial state settling time not written to audio"
+    },
+    "sample_rate": {
+      "enum": [
+        44100,
+        48000
+      ]
+    },
+    "oversample": {
+      "enum": [
+        2,
+        4,
+        8,
+        16
+      ],
+      "description": "Solver rate multiplier; 4 recommended for extreme RPM"
+    },
+    "output_gain": {
+      "type": "number",
+      "minimum": 0.001,
+      "maximum": 10,
+      "description": "Fixed gain for entire session; no automatic per-file normalization"
+    },
+    "intake_gain": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Intake stem contribution"
+    },
+    "mechanical_gain": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Mechanical stem contribution"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483646,
+      "description": "Deterministic turbulence seed"
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "",
+        "required": [
+          "time_s",
+          "rpm",
+          "throttle",
+          "fuel_cut",
+          "load_nm"
+        ],
+        "properties": {
+          "time_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60,
+            "description": "Strictly increasing time; endpoints match duration"
+          },
+          "rpm": {
+            "type": "number",
+            "minimum": 300,
+            "maximum": 20000,
+            "description": "Externally prescribed crank speed, bounded by engine redline"
+          },
+          "throttle": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Commanded throttle fraction"
+          },
+          "fuel_cut": {
+            "type": "boolean",
+            "description": "Disable heat release at subsequent ignition events"
+          },
+          "load_nm": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "Opposing shaft torque in dynamic mode"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 2048,
+      "description": "Smooth pedal, linear RPM/load, stepped fuel cut"
+    },
+    "overrun": {
+      "type": "boolean",
+      "description": "Enable overrun fuel cut"
+    },
+    "overall_ratio": {
+      "anyOf": [
+        {
+          "const": 0
+        },
+        {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Engine to wheel ratio including final drive"
+        }
+      ]
+    },
+    "plate_tau_s": {
+      "type": "number",
+      "minimum": 0.005,
+      "maximum": 0.5,
+      "description": "Plate time constant"
+    },
+    "plate_slew_per_s": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "Full travels per second"
+    },
+    "dfco_enter_rpm": {
+      "type": "number",
+      "minimum": 550,
+      "maximum": 8000,
+      "description": "At least 50 rpm above resume"
+    },
+    "dfco_resume_rpm": {
+      "type": "number",
+      "minimum": 500,
+      "maximum": 5000,
+      "description": "Fuel restore threshold"
+    },
+    "dfco_delay_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Closed plate settling time"
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 500,
+      "maximum": 3000,
+      "description": "Total rolling mass"
+    },
+    "radius_m": {
+      "type": "number",
+      "minimum": 0.2,
+      "maximum": 0.5,
+      "description": "Rolling radius"
+    },
+    "wheels_j": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "description": "Sum of wheel inertia in kg m\u00b2"
+    },
+    "eta": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 1,
+      "description": "Transmission efficiency"
+    },
+    "cda": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Drag area in m\u00b2"
+    },
+    "crr": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 0.06,
+      "description": "Rolling resistance coefficient"
+    },
+    "mu": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 2,
+      "description": "Grip coefficient"
+    },
+    "rear_fraction": {
+      "type": "number",
+      "minimum": 0.2,
+      "maximum": 0.8,
+      "description": "Static rear axle fraction"
+    },
+    "height_over_wb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 0.35,
+      "description": "CG height / wheelbase"
+    }
+  },
+  "additionalProperties": false
+}
