@@ -5,18 +5,124 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 644, MAX_ENGINES = 8 };
+enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 660, HEIGHT = 644, MAX_ENGINES = 8 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
 static int16_t buffers[BLOCKS][SAMPLES];
 static unsigned cursor;
+
+// The producer owns COM and the render client. Device notifications pace
+// complete 10 ms blocks. UI snapshots measure queued frames, not DAC latency.
+// COM IDs from mmdeviceapi.h and audioclient.h for C SDKs without GUID definitions.
+static const GUID kCLSID_MMDeviceEnumerator={0xbcde0395, 0xe52f, 0x467c,{ 0x8e,0x3d, 0xc4,0x57,0x92,0x91,0x69,0x2e}};
+static const GUID kIID_IMMDeviceEnumerator={0xa95664d2, 0x9614, 0x4f35,{ 0xa7,0x46, 0xde,0x8d,0xb6,0x36,0x17,0xe6}};
+static const GUID kIID_IAudioClient={0x1cb9ad4c, 0xdbfa, 0x4c32,{ 0xb1,0x78, 0xc2,0xf5,0x68,0xa7,0x03,0xb2}};
+static const GUID kIID_IAudioRenderClient={0xf294acfc, 0x3146, 0x4483,{ 0xa7,0xbf, 0xad,0xdc,0xa7,0xc2,0x60,0xe2}};
+static IAudioClient *client;
+static IAudioRenderClient *render;
+static bool initialized, started;
+static UINT32 target_frames;
+static volatile LONG queue_ms, underruns;
+static bool empty_last;
+
+static void close_shared(void) {
+    if (started) IAudioClient_Stop(client);
+    if (render) IAudioRenderClient_Release(render);
+    if (client) IAudioClient_Release(client);
+    if (initialized) CoUninitialize();
+    initialized=started=false;
+    client=NULL;
+    render=NULL;
+}
+
+static bool open_shared(void) {
+    IMMDeviceEnumerator *enumerator=NULL;
+    IMMDevice *endpoint=NULL;
+    HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
+    initialized=SUCCEEDED(hr);
+    if (!initialized && hr!=RPC_E_CHANGED_MODE) return false;
+    hr=CoCreateInstance(&kCLSID_MMDeviceEnumerator,NULL,CLSCTX_ALL,
+        &kIID_IMMDeviceEnumerator,(void **)&enumerator);
+    if (SUCCEEDED(hr)) {
+        hr=IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator,eRender,eMultimedia,&endpoint);
+        IMMDeviceEnumerator_Release(enumerator);
+    }
+    if (SUCCEEDED(hr)) {
+        hr=IMMDevice_Activate(endpoint,&kIID_IAudioClient,CLSCTX_ALL,NULL,(void **)&client);
+        IMMDevice_Release(endpoint);
+    }
+    char opt[16];
+    DWORD size=GetEnvironmentVariableA("RUGIR_BUFFER_MS",opt,sizeof(opt));
+    int ms=size && size<sizeof(opt) ? atoi(opt) : 30;
+    if (ms<20 || ms>120) ms=30;
+    target_frames=(UINT32)((ms+9)/10)*FRAMES;
+    WAVEFORMATEX fmt={WAVE_FORMAT_IEEE_FLOAT,2,48000,384000,8,32,0};
+    DWORD flags=AUDCLNT_STREAMFLAGS_EVENTCALLBACK|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|
+        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    if (SUCCEEDED(hr)) hr=IAudioClient_Initialize(client,AUDCLNT_SHAREMODE_SHARED,
+        flags,(REFERENCE_TIME)target_frames*10000000/48000,0,&fmt,NULL);
+    UINT32 frames=0;
+    if (SUCCEEDED(hr)) hr=IAudioClient_GetBufferSize(client,&frames);
+    if (SUCCEEDED(hr) && frames<2*FRAMES) hr=E_FAIL;
+    if (target_frames>frames) target_frames=frames;
+    if (SUCCEEDED(hr)) hr=IAudioClient_SetEventHandle(client,completed);
+    if (SUCCEEDED(hr)) hr=IAudioClient_GetService(client,&kIID_IAudioRenderClient,(void **)&render);
+    if (FAILED(hr)) close_shared();
+    return SUCCEEDED(hr);
+}
+
+static void queue_depth(UINT32 frames) {
+    if (started && !frames && !empty_last) InterlockedIncrement(&underruns);
+    empty_last=frames==0;
+    InterlockedExchange(&queue_ms,(LONG)((frames+FRAMES)/48));
+}
+
+static bool write_shared(const float *pcm) {
+    UINT32 queued;
+    for (;;) {
+        if (FAILED(IAudioClient_GetCurrentPadding(client,&queued))) return false;
+        if (queued+FRAMES<=target_frames) break;
+        if (WaitForSingleObject(completed,1000)!=WAIT_OBJECT_0) return false;
+    }
+    BYTE *dest=NULL;
+    if (FAILED(IAudioRenderClient_GetBuffer(render,FRAMES,&dest))) return false;
+    memcpy(dest,pcm,sizeof(float)*SAMPLES);
+    if (FAILED(IAudioRenderClient_ReleaseBuffer(render,FRAMES,0))) return false;
+    queue_depth(queued);
+    if (!started && queued+2*FRAMES>target_frames) {
+        if (FAILED(IAudioClient_Start(client))) return false;
+        started=true;
+        empty_last=false;
+    }
+    return true;
+}
+
+static bool write_legacy(const float *pcm) {
+    WAVEHDR *block=&queue[cursor];
+    while (block->dwFlags & WHDR_INQUEUE) {
+        if (WaitForSingleObject(completed,1000)!=WAIT_OBJECT_0) return false;
+    }
+    UINT32 queued=0;
+    for (int i=0; i<BLOCKS; ++i)
+        if (queue[i].dwFlags & WHDR_INQUEUE) queued+=FRAMES;
+    queue_depth(queued);
+    started=true;
+    for (int i=0; i<SAMPLES; ++i) buffers[cursor][i]=(int16_t)(pcm[i]*32767.0f);
+    cursor=(cursor+1)%BLOCKS;
+    return waveOutWrite(device,block,sizeof(WAVEHDR))==MMSYSERR_NOERROR;
+}
 
 // The UI thread can block in a window drag without stopping playback.
 // Only scalar snapshots cross threads after initialization.
@@ -52,7 +158,7 @@ static int tab_at(POINT point) {
     }
     return -1;
 }
-static HFONT small, digits, title;
+static HFONT label_font, digits, title;
 static const COLORREF white = RGB(244,245,234), muted = RGB(160,171,180),
     orange = RGB(255,104,49), red = RGB(255,69,65), track = RGB(49,56,63);
 
@@ -117,9 +223,9 @@ static void draw(HDC dest) {
     SetBkMode(dc, TRANSPARENT);
     fill(dc,0,0,WIDTH,HEIGHT,RGB(17,21,25));
     label(dc,28,20,title,orange,L"RUGIR");
-    label(dc,122,24,small,muted,L"6-SPEED   /   LIVE");
+    label(dc,122,24,label_font,muted,client ? L"LIVE  /  WASAPI" : L"LIVE  /  WINMM");
     RECT name = {285,24,632,50};
-    SelectObject(dc,small);
+    SelectObject(dc,label_font);
     SetTextColor(dc,white);
     int active=read_state(&current);
     int redline=engines[active].redline;
@@ -148,40 +254,40 @@ static void draw(HDC dest) {
     label(dc,24,65,digits,white,text);
     label(dc,288,128,title,muted,L"RPM");
     swprintf(text,64,L"LIMIT   %d",redline);
-    label(dc,510,128,small,muted,text);
+    label(dc,510,128,label_font,muted,text);
     if (read_state(&limiting)) label(dc,510,93,title,red,L"FUEL CUT");
     for (int i=0; i<55; ++i) {
         COLORREF color = i>=50 ? red : orange;
         fill(dc,28+i*11,170,9,36,(i*redline < speed*55) ? color : track);
     }
     int selected=read_state(&gear), power=read_state(&load), state=read_state(&drive_state);
-    label(dc,28,221,small,muted,L"GEAR");
+    label(dc,28,221,label_font,muted,L"GEAR");
     if (selected) swprintf(text,64,L"%d",selected);
     else swprintf(text,64,L"N");
     label(dc,85,215,title,orange,text);
     swprintf(text,64,L"%3d km/h",(int)read_state(&kmh));
     label(dc,156,215,title,white,text);
-    if (state==3) label(dc,316,221,small,red,L"SHIFT BLOCKED");
-    else if (state==5) label(dc,316,221,small,orange,L"E TO DRIVE");
-    else if (state==4) label(dc,316,221,small,orange,L"CLUTCH IN");
-    else if (state==2) label(dc,316,221,small,red,L"BRAKING");
-    else if (state==1) label(dc,316,221,small,orange,L"SHIFTING");
-    else label(dc,316,221,small,muted,selected ? L"IN GEAR" : L"NEUTRAL");
+    if (state==3) label(dc,316,221,label_font,red,L"SHIFT BLOCKED");
+    else if (state==5) label(dc,316,221,label_font,orange,L"E TO DRIVE");
+    else if (state==4) label(dc,316,221,label_font,orange,L"CLUTCH IN");
+    else if (state==2) label(dc,316,221,label_font,red,L"BRAKING");
+    else if (state==1) label(dc,316,221,label_font,orange,L"SHIFTING");
+    else label(dc,316,221,label_font,muted,selected ? L"IN GEAR" : L"NEUTRAL");
     swprintf(text,64,L"VOLUME   %d%%",(int)read_state(&volume));
-    label(dc,510,221,small,muted,text);
+    label(dc,510,221,label_font,muted,text);
     fill(dc,28,259,604,1,track);
     swprintf(text,64,L"THROTTLE   %3d%%",pedal);
-    label(dc,28,275,small,white,text);
+    label(dc,28,275,label_font,white,text);
     fill(dc,195,281,437,7,track);
     fill(dc,195,281,437*pedal/100,7,orange);
     swprintf(text,64,L"LOAD           %3d%%",power);
-    label(dc,28,307,small,white,text);
+    label(dc,28,307,label_font,white,text);
     fill(dc,195,313,437,7,track);
     fill(dc,195,313,437*power/100,7,RGB(80,209,183));
     SetViewportOrgEx(dc,0,0,NULL);
-    label(dc,28,404,small,white,L"C / V   SOUND");
-    label(dc,28,452,small,white,L"A   SHIFT MODE");
-    label(dc,28,500,small,white,L"B   SPACE");
+    label(dc,28,404,label_font,white,L"C / V   SOUND");
+    label(dc,28,452,label_font,white,L"A   SHIFT MODE");
+    label(dc,28,500,label_font,white,L"B   SPACE");
     const wchar_t *captions[CHOICES] = {L"EXTERIOR",L"COCKPIT",L"ENGINE",L"EXHAUST",
         L"ROAD",L"TUNNEL",L"GARAGE",L"TRACKSIDE",L"MANUAL",L"AUTOMATIC"};
     int modes[] = {read_state(&position),read_state(&room),read_state(&automatic)};
@@ -193,8 +299,8 @@ static void draw(HDC dest) {
         DrawTextW(dc,captions[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
     fill(dc,28,545,604,1,track);
-    label(dc,28,564,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
-    label(dc,28,598,small,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
+    label(dc,28,564,label_font,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
+    label(dc,28,598,label_font,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -295,7 +401,7 @@ static DWORD WINAPI dashboard(void *unused) {
     }
     SetEvent(ready);
     if (!panel) return 1;
-    small = font(16,600,L"Segoe UI");
+    label_font = font(16,600,L"Segoe UI");
     title = font(24,800,L"Segoe UI");
     digits = font(104,700,L"Consolas");
     SetTimer(panel,1,30,NULL);
@@ -306,7 +412,7 @@ static DWORD WINAPI dashboard(void *unused) {
         DispatchMessageW(&msg);
     }
     InterlockedExchange(&keys,-1);
-    DeleteObject(small);
+    DeleteObject(label_font);
     DeleteObject(title);
     DeleteObject(digits);
     return 0;
@@ -325,6 +431,7 @@ void rugir_live_close(void) {
         WaitForSingleObject(ui,INFINITE);
         CloseHandle(ui);
     }
+    if (client) close_shared();
     if (ready) CloseHandle(ready);
     if (completed) CloseHandle(completed);
 }
@@ -345,11 +452,13 @@ int32_t rugir_live_open(uint64_t initial) {
     completed = CreateEventW(NULL,FALSE,FALSE,NULL);
     ready = CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!completed || !ready) goto fail;
-    if (waveOutOpen(&device,WAVE_MAPPER,&fmt,(DWORD_PTR)completed,0,CALLBACK_EVENT)) goto fail;
-    for (int i=0; i<BLOCKS; ++i) {
-        queue[i].lpData = (LPSTR)buffers[i];
-        queue[i].dwBufferLength = sizeof(buffers[i]);
-        if (waveOutPrepareHeader(device,&queue[i],sizeof(WAVEHDR))) goto fail;
+    if (GetEnvironmentVariableA("RUGIR_WINMM",NULL,0) || !open_shared()) {
+        if (waveOutOpen(&device,WAVE_MAPPER,&fmt,(DWORD_PTR)completed,0,CALLBACK_EVENT)) goto fail;
+        for (int i=0; i<BLOCKS; ++i) {
+            queue[i].lpData = (LPSTR)buffers[i];
+            queue[i].dwBufferLength = sizeof(buffers[i]);
+            if (waveOutPrepareHeader(device,&queue[i],sizeof(WAVEHDR))) goto fail;
+        }
     }
     ui = CreateThread(NULL,0,dashboard,NULL,0,NULL);
     if (!ui || WaitForSingleObject(ready,INFINITE)!=WAIT_OBJECT_0 || !panel) goto fail;
@@ -371,17 +480,15 @@ int32_t rugir_live_input(void) {
 int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
     if (count!=SAMPLES || active>=(uint64_t)engine_count) return 1;
-    WAVEHDR *block = &queue[cursor];
-    while (block->dwFlags & WHDR_INQUEUE) {
-        if (WaitForSingleObject(completed,1000)!=WAIT_OBJECT_0) return 1;
-    }
     static double gain;
     double target = read_state(&volume)*0.01;
+    float output[SAMPLES];
     for (size_t i=0; i<count; i+=2) {
         gain += 0.004*(target-gain);
-        buffers[cursor][i]=(int16_t)(pcm[i]*gain*32767.0);
-        buffers[cursor][i+1]=(int16_t)(pcm[i+1]*gain*32767.0);
+        output[i]=(float)(pcm[i]*gain);
+        output[i+1]=(float)(pcm[i+1]*gain);
     }
+    if (!(client ? write_shared(output) : write_legacy(output))) return 1;
     InterlockedExchange(&rpm,(LONG)(speed+0.5));
     InterlockedExchange(&throttle,(LONG)(plate*100+0.5));
     InterlockedExchange(&limiting,cut);
@@ -390,8 +497,7 @@ int32_t rugir_live_write(const double *pcm, size_t count, double speed, double p
     InterlockedExchange(&load,(LONG)(demand*100+0.5));
     InterlockedExchange(&drive_state,status);
     InterlockedExchange(&current,(LONG)active);
-    cursor=(cursor+1)%BLOCKS;
-    return waveOutWrite(device,block,sizeof(WAVEHDR))!=MMSYSERR_NOERROR;
+    return 0;
 }
 #else
 void rugir_live_add(uint64_t slot, const uint8_t *name, size_t length, double limit) {
