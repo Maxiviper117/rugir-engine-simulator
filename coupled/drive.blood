@@ -33,12 +33,12 @@ const EFFICIENCY:f64=0.93
 @derive(Copy)
 struct Drive {
     vehicle:Vehicle, braking:bool, clutch:Clutch, radius:f64,
-    transmitted_nm:f64, gear:u64, velocity:f64, load:f64, shift:f64, blocked:f64
+    axle:Axle, transmitted_nm:f64, gear:u64, velocity:f64, load:f64, shift:f64, blocked:f64
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
     let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326 }
-    Drive {clutch:.Auto,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
+    Drive {axle:still_axle(),clutch:.Auto,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
 
@@ -154,7 +154,14 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let mass=vehicle_mass+5.6/(d.radius*d.radius)
     let road=vehicle_mass*9.81*0.013+0.5*1.2*0.65*d.velocity*d.velocity
     let brake=if d.braking {vehicle_mass*9.81*0.94} else {0.0}
-    let free=d.velocity-(road+brake)*dt/mass
+    // Integrate the two rotating masses first. Refer their inertias
+    // to linear speed at the tyre tread, in equivalent kg.
+    let hub=1.2/(d.radius*d.radius)
+    let wheel=4.4/(d.radius*d.radius)
+    let spring=shaft_force(d.axle,d.radius)
+    let tyre=tyre_force(d.axle.spin,d.velocity,grip)
+    let decel=(road+brake)*dt/mass
+    let free=d.velocity+d.axle.input-decel-dt*spring/hub
     let clutch=0.0
     let force=0.0
     if k>0.0 {
@@ -165,13 +172,18 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
         let capacity=650.0*engagement*clamp(1.0-d.shift/clutch_ramp(d.vehicle),0.0,1.0)
         let slip=omega-k*free
         let gain=if slip>=0.0 {k*EFFICIENCY} else {k/EFFICIENCY}
-        let demand=slip/(dt*(1.0/inertia+k*gain/mass))
-        let limit=std.num.min(capacity,grip/gain)
-        clutch=clamp(demand,-limit,limit)
+        let demand=slip/(dt*(1.0/inertia+k*gain/hub))
+        clutch=clamp(demand,-capacity,capacity)
         force=clutch*gain
     }
+    let shaft=std.num.max(0.0,free+dt*force/hub)
+    let tread=std.num.max(0.0,d.velocity+d.axle.spin-decel+dt*(spring-tyre)/wheel)
+    d.velocity=std.num.max(0.0,d.velocity-decel+dt*tyre/vehicle_mass)
+    d.axle.input=shaft-d.velocity
+    d.axle.spin=tread-d.velocity
+    d.axle.twist+=(shaft-tread)*dt/d.radius
+    d.axle.slip=if k>0.0 {omega-k*shaft} else {0.0}
     d.transmitted_nm=clutch
-    d.velocity=std.num.max(0.0,free+dt*force/mass)
     r.rpm=std.num.max(950.0,(omega-dt*clutch/inertia)*30.0/PI)
     r.angle=wrap(r.angle+r.rpm*6.0/LIVE_RATE)
     // Positive shaft torque delivered to the wheels, relative to the

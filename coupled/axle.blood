@@ -1,0 +1,54 @@
+namespace rugir.coupled
+
+@derive(Copy)
+struct Axle {
+    // Shaft and tread speed relative to the road (m/s), angular twist
+    // at the differential (rad), clutch speed difference (rad/s).
+    input:f64, spin:f64, twist:f64, slip:f64
+}
+
+fn still_axle() -> Axle {Axle {input:0.0,spin:0.0,twist:0.0,slip:0.0}}
+
+fn shaft_force(a:Axle,radius:f64) -> f64 {
+    let lash=clamp(a.twist,-0.003,0.003)
+    let windup=a.twist-lash
+    let damping=if windup==0.0 {1.5} else {142.0}
+    (37000.0*windup+damping*(a.input-a.spin)/radius)/radius
+}
+
+fn tyre_force(spin:f64,speed:f64,grip:f64) -> f64 {
+    // Linear tread compliance up to the adhesion limit, with a finite
+    // stiffness near rest so launches have no singular slip ratio.
+    grip*clamp(spin/(0.3+0.047*speed),-1.0,1.0)
+}
+
+fn clutch_vibration(mut line:Driveline,d:Drive) -> f64 {
+    let work=std.f64.abs(d.axle.slip*d.transmitted_nm)
+    let friction=clamp(work/125000.0,0.0,1.0)
+    let shake=(d.axle.input-d.axle.spin)*0.022
+    line.clutch_phase+=(21.0+0.16*std.f64.abs(d.axle.slip))/LIVE_RATE
+    line.clutch_phase-=std.f64.floor(line.clutch_phase)
+    let judder=friction*std.f64.sin(2.0*PI*line.clutch_phase)
+    header_step(mut line.shudder,shake+0.08*judder)
+}
+
+test "driveshaft backlash, tyre saturation and clutch dump produce finite slip" {
+    assert shaft_force(still_axle(),0.32)==0.0
+    assert tyre_force(8.0,10.0,9000.0)==9000.0
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
+        let d=parked(.Gtr)
+        let r=idle()
+        d.gear=1
+        r.rpm=7300.0
+        clutch_pedal(mut d,true)
+        clutch_pedal(mut d,false)
+        let spin=0.0
+        for i in 0..48000 {
+            advance_drive(mut r,mut d,e,0.0,0.004)
+            spin=std.num.max(spin,d.axle.spin)
+            assert bounded(d.axle.twist,-0.4,0.4)
+        }
+        assert spin>0.5 && d.velocity>0.0 && std.f64.abs(d.axle.spin)<spin
+    }
+}

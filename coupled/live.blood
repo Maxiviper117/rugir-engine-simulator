@@ -133,7 +133,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             r.angle-delta,delta,1.0/LIVE_RATE,motor.weights)
         // Valve impacts rise steeply with RPM. Keep their 4.6 kHz mode behind the exhaust.
         let air=induction_sound(mut motor.inlet,motor.intake-motor.dc,r.plate,load)
-        let box=gear_whine(mut motor.whine,motor.road)
+        let box=gear_whine(mut motor.whine,motor.road)+clutch_vibration(mut motor.line,motor.road)
         let line=driveline_sound(mut motor.line,motor.road)
         let mix=listener(mut motor.cabin,stereo,air,0.00010*tick*motor.inlet.voice.mechanical,box,line)
         pcm[frame*2]=soft_limit(mix.0)
