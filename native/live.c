@@ -133,6 +133,7 @@ static volatile LONG pending, gear, kmh, load, drive_state;
 static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
 static int engine_count;
 static volatile LONG requested, current, position, automatic, room;
+static volatile LONG quick_override[MAX_ENGINES];
 static const RECT choices[] = {
     {195,396,300,432},{306,396,411,432},{417,396,522,432},{528,396,632,432},
     {195,492,300,528},{306,492,411,528},{417,492,522,528},{528,492,632,528},
@@ -380,7 +381,10 @@ static void draw(HDC dest) {
     }
     fill(dc,28,545,604,1,track);
     label(dc,28,564,label_font,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
-    label(dc,28,598,label_font,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
+    bool quick=(engines[active].slot==8) != (read_state(&quick_override[active])!=0);
+    label(dc,28,598,label_font,muted,L"Shift   Clutch     N   Neutral");
+    label(dc,270,598,label_font,quick ? orange : muted,quick ? L"K   QS ON" : L"K   QS OFF");
+    label(dc,400,598,label_font,muted,L"- / +   Volume          Esc   Exit");
     draw_mixer(dc);
     draw_recorder(dc);
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
@@ -450,6 +454,7 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
         else if (key=='R' && !(data & (1L<<30))) InterlockedExchange(&record_request,1);
         else if (key=='A' && !(data & (1L<<30))) InterlockedXor(&automatic,1);
+        else if (key=='K' && !(data & (1L<<30))) InterlockedXor(&quick_override[read_state(&requested)],1);
         else if (key=='C' && !(data & (1L<<30))) InterlockedExchange(&position,read_state(&position)==1 ? 0 : 1);
         else if (key=='V' && !(data & (1L<<30))) InterlockedExchange(&position,(read_state(&position)+1)%4);
         else if (key=='B' && !(data & (1L<<30))) InterlockedExchange(&room,(read_state(&room)+1)%4);
@@ -584,9 +589,10 @@ int32_t rugir_live_input(void) {
     LONG state = read_state(&keys);
     if (state<0) return -1;
     LONG held=(state & 24) ? 4 : (state & 6) ? 2 : (state & 1);
-    // Decimal fields shared with selected_block: room, auto, clutch, view, engine, shift, pedal.
-    return 1000000*read_state(&room)+100000*read_state(&automatic)+((state & 32) ? 10000 : 0)+1000*read_state(&position)
-        +100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
+    LONG engine=read_state(&requested);
+    // Decimal fields shared with selected_block: quickshift override, room, auto, clutch, view, engine, shift, pedal.
+    return 10000000*read_state(&quick_override[engine])+1000000*read_state(&room)+100000*read_state(&automatic)+((state & 32) ? 10000 : 0)+1000*read_state(&position)
+        +100*engine+10*InterlockedExchange(&pending,0)+held;
 }
 
 int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,

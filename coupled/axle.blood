@@ -29,10 +29,10 @@ fn clutch_vibration(mut line:Driveline,d:Drive) -> f64 {
     line.clutch_phase+=(21.0+0.16*std.f64.abs(d.axle.slip))/LIVE_RATE
     line.clutch_phase-=std.f64.floor(line.clutch_phase)
     let judder=friction*std.f64.sin(2.0*PI*line.clutch_phase)
-    if d.vehicle==.Mt10 {
-        // Changes in chain torque excite a low frame thump and a shorter
+    if d.vehicle!=.Gtr {
+        // Changes in shaft or chain torque excite a low frame thump and a shorter
         // gearbox resonance as the dogs take up load. Steady torque is quiet.
-        let load=d.transmitted_nm/165.0
+        let load=d.transmitted_nm/(if d.vehicle==.Mt10 {165.0} else {650.0})
         let frame=header_step(mut line.shudder,shake+0.08*judder+0.22*load)
         return frame+0.035*header_step(mut line.case_mode,load)
     }

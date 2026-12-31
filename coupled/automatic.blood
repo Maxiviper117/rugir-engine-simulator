@@ -11,19 +11,16 @@ fn manual_shifts() -> ShiftControl {
 }
 
 // Both rider taps and automatic requests must pass the same gear and
-// redline checks before the MT-10 can substitute a clutchless shift.
+// redline checks before the quickshifter can substitute a clutchless shift.
 fn drive_input(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,redline:f64,rpm:f64) -> f64 {
     let old=d.gear
     let pedal=shift_controls(mut mode,mut d,automatic,input,redline)
-    if d.vehicle!=.Mt10 || d.clutch!=.Auto || old==0 || d.gear==0
+    if !d.assist || d.clutch!=.Auto || old==0 || d.gear==0
         || old==d.gear || d.velocity*3.6<20.0 {return pedal}
-    if d.gear>old && rpm>=2100.0 {
-        d.quick=.Up
-        d.shift=QS_UP_S
-    } else if d.gear<old && rpm>=2000.0 {
-        d.quick=.Down
-        d.shift=QS_DOWN_S
-    }
+    if rpm<(if d.gear>old {2100.0} else {2000.0}) {return pedal}
+    d.quick=if d.gear>old {.Up} else {.Down}
+    d.duration=assist_time(d,old,rpm,redline)
+    d.shift=d.duration
     pedal
 }
 
@@ -234,4 +231,26 @@ test "CP4 cuts combustion at open throttle and blips out of overrun without open
         for i in 0..12 {live_block(e,mut m,coast,mut pcm)}
         assert m.road.quick==.Off && m.shaft.plate<0.02 && m.road.transmitted_nm<0.0
     }
+}
+
+test "assisted shifts adapt to gear, speed and torque and restore power progressively" {
+    let d=parked(.Standard)
+    d.gear=2
+    let light=assist_time(d,1,5000.0,8500.0)
+    d.transmitted_nm=360.0
+    let loaded=assist_time(d,1,5000.0,8500.0)
+    assert loaded>light && assist_time(d,1,8000.0,8500.0)<loaded
+    d.gear=6
+    assert assist_time(d,5,5000.0,8500.0)<loaded
+    d.gear=1
+    d.velocity=15.0
+    d.assist=true
+    let mode=manual_shifts()
+    let _pedal=drive_input(mut mode,mut d,false,12,8500.0,4850.0)
+    assert d.gear==2 && d.quick==.Up && between_gears(d)
+    assert shift_power(d)==0.0 && !clutch_open(d)
+    d.shift=0.12*d.duration
+    assert !between_gears(d) && bounded(shift_power(d),0.49,0.51)
+    d.shift=0.0
+    assert shift_power(d)==1.0
 }
