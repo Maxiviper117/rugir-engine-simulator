@@ -11,7 +11,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 496, MAX_ENGINES = 6 };
+enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 496, MAX_ENGINES = 7 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -26,7 +26,7 @@ static volatile LONG pending, gear, kmh, load, drive_state;
 static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
 static int engine_count;
 static volatile LONG requested, current;
-static const wchar_t *const short_name[] = {L"",L"I4",L"V6",L"V8",L"LFA V10",L"V12",L"Custom"};
+static const wchar_t *const short_name[] = {L"",L"I4",L"V6",L"V8",L"LFA V10",L"V12",L"M3 I6",L"Custom"};
 
 static RECT tab_rect(int index) {
     RECT r={28+610*index/engine_count,70,22+610*(index+1)/engine_count,106};
@@ -43,6 +43,11 @@ static int tab_at(POINT point) {
 static HFONT small, digits, title;
 static const COLORREF white = RGB(244,245,234), muted = RGB(160,171,180),
     orange = RGB(255,104,49), red = RGB(255,69,65), track = RGB(49,56,63);
+
+// Preserve the existing 1-5 and custom (6) bindings.
+static int shortcut(int slot) {
+    return slot==6 ? 'M' : slot==7 ? '6' : '0'+slot;
+}
 
 static LONG read_state(volatile LONG *p) {
     return InterlockedCompareExchange(p, 0, 0);
@@ -82,7 +87,7 @@ static void draw(HDC dest) {
         int slot=engines[i].slot;
         fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,i==active ? orange : track);
         SetTextColor(dc,i==active ? RGB(17,21,25) : white);
-        swprintf(text,64,L"%d   %ls",slot,short_name[slot]);
+        swprintf(text,64,engine_count==7 ? L"%lc %ls" : L"%lc  %ls",shortcut(slot),short_name[slot]);
         DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
     SetViewportOrgEx(dc,0,52,NULL);
@@ -159,9 +164,9 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
     case WM_KEYDOWN:
         if (key==VK_ESCAPE) DestroyWindow(w);
         else if (key_mask(key)) InterlockedOr(&keys,key_mask(key));
-        else if (key>='1' && key<='6') {
+        else if ((key>='1' && key<='6') || key=='M') {
             for (int i=0; i<engine_count; ++i)
-                if (engines[i].slot==(int)key-'0') InterlockedExchange(&requested,i);
+                if (shortcut(engines[i].slot)==(int)key) InterlockedExchange(&requested,i);
         }
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
         else if ((key=='E' || key=='Q' || key=='N') && !(data & (1L<<30)))

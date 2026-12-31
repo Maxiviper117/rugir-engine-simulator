@@ -1,0 +1,207 @@
+{
+  "schema_version": 2,
+  "name": "BMW E46 M3  /  S54 3.2 L inline-six",
+  "bore_mm": 87,
+  "stroke_mm": 91,
+  "rod_mm": 139,
+  "compression_ratio": 11.5,
+  "redline_rpm": 8000,
+  "intake_valve": {
+    "open_deg": 342,
+    "duration_deg": 260,
+    "diameter_mm": 35,
+    "max_lift_mm": 12,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "exhaust_valve": {
+    "open_deg": 126,
+    "duration_deg": 260,
+    "diameter_mm": 30.5,
+    "max_lift_mm": 12,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "combustion": {
+    "spark_advance_deg": 22.0,
+    "burn_duration_deg": 56,
+    "wiebe_shape": 2.0,
+    "air_fuel_ratio": 13.4,
+    "fuel_lhv_j_kg": 44000000.0,
+    "wall_temp_k": 440.0,
+    "wall_h_w_m2k": 165.0,
+    "cycle_variation": 0.052,
+    "burn_rpm_exponent": 0.0,
+    "model": "wiebe"
+  },
+  "intake": {
+    "plenum_l": 4.5,
+    "throttle_diameter_mm": 94,
+    "idle_area_fraction": 0.005,
+    "air_temp_k": 300.0,
+    "ambient_pa": 101325.0
+  },
+  "exhaust_banks": [
+    {
+      "length_m": 2.1,
+      "diameter_m": 0.057,
+      "gas_temp_k": 810,
+      "attenuation_per_m": 0.105,
+      "muffler_cutoff_hz": 7200,
+      "backpressure_pa": 1000,
+      "pan": -0.36,
+      "collector_volume_l": 0.52,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.19,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.057,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 1.2,
+      "chamber_m": 0.45,
+      "chamber_id": 0.092
+    },
+    {
+      "length_m": 1.95,
+      "diameter_m": 0.057,
+      "gas_temp_k": 810,
+      "attenuation_per_m": 0.105,
+      "muffler_cutoff_hz": 7200,
+      "backpressure_pa": 1000,
+      "pan": 0.36,
+      "collector_volume_l": 0.52,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.19,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.057,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 1.05,
+      "chamber_m": 0.45,
+      "chamber_id": 0.092
+    }
+  ],
+  "cylinders": [
+    {
+      "id": 1,
+      "bank": 0,
+      "fire_deg": 0,
+      "primary_length_m": 0.48,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.041,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 5,
+      "bank": 1,
+      "fire_deg": 120,
+      "primary_length_m": 0.44,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.041,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 3,
+      "bank": 0,
+      "fire_deg": 240,
+      "primary_length_m": 0.42,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.041,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 6,
+      "bank": 1,
+      "fire_deg": 360,
+      "primary_length_m": 0.41,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.041,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 2,
+      "bank": 0,
+      "fire_deg": 480,
+      "primary_length_m": 0.45,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.041,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 4,
+      "bank": 1,
+      "fire_deg": 600,
+      "primary_length_m": 0.47,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.041,
+      "fuel_trim": 1.0
+    }
+  ],
+  "crankshaft": {
+    "inertia_kg_m2": 0.205,
+    "friction_nm": 14,
+    "viscous_nm_per_rad_s": 0.065,
+    "limiter_hysteresis_rpm": 180
+  },
+  "resonators": [],
+  "mechanical": {
+    "model": "modal",
+    "valve_mass_kg": 0.045,
+    "lash_mm": 0.16,
+    "restitution": 0.1,
+    "mic_distance_m": 0.65,
+    "modes": [
+      {
+        "frequency_hz": 590,
+        "q": 3.5,
+        "gain": 0.003,
+        "weights": [
+          1,
+          -0.7,
+          1,
+          -0.7,
+          1,
+          -0.7
+        ]
+      },
+      {
+        "frequency_hz": 1740,
+        "q": 6,
+        "gain": 0.009,
+        "weights": [
+          1,
+          -0.8,
+          -0.8,
+          1,
+          -0.8,
+          -0.8
+        ]
+      },
+      {
+        "frequency_hz": 3600,
+        "q": 8,
+        "gain": 0.018,
+        "weights": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "contact": "finite",
+    "stiffness_n_m": 65000000
+  }
+}

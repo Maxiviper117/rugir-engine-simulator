@@ -28,7 +28,7 @@ struct LiveEngine {
     intake:f64, dc:f64, plenum:HeaderResonance, secondary:HeaderResonance
 }
 
-fn start_live(e:Engine,lfa:bool) -> LiveEngine {
+fn start_live(e:Engine,vehicle:Vehicle) -> LiveEngine {
     let n=e.cylinders.len()
     let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*n.to_f64()
     let banks:Vec<LiveBank>=[]
@@ -44,7 +44,7 @@ fn start_live(e:Engine,lfa:bool) -> LiveEngine {
         travel.push(tube(c.primary_length_m+b.length_m,b.diameter_m,b.gas_temp_k,
             b.attenuation_per_m,LIVE_RATE,e.intake.ambient_pa))
     }
-    LiveEngine {road:parked(lfa),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:idle(),pipes:create_acoustics(e,LIVE_RATE),
+    LiveEngine {road:parked(vehicle),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:idle(),pipes:create_acoustics(e,LIVE_RATE),
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),
@@ -105,7 +105,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             r.angle-delta,delta,1.0/LIVE_RATE,motor.weights)
         // Valve impacts rise steeply with RPM. Keep their 4.6 kHz mode behind the exhaust.
         let air=(motor.intake-motor.dc)*(0.015+0.025*r.plate+0.055*load)
-        if motor.road.lfa {
+        if motor.road.vehicle==.Lfa {
             // The secondary intake opens near 3000 rpm. Excite both
             // resonances from cylinder pulses, with a smooth transition.
             let opening=clamp((r.rpm-2850.0)/300.0,0.0,1.0)
@@ -127,7 +127,7 @@ test "live V12 idles, reaches the limiter, resumes firing and coasts down" {
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let e=std.json.decode<Engine>(text)?
-        let motor=start_live(e,false)
+        let motor=start_live(e,.Standard)
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         let cuts:u64=0
         let peak=0.0

@@ -17,7 +17,7 @@ blood build --release --opt 3 -o rugir.exe
 
 ### Switch engines while driving
 
-Click a dashboard button or press its number key. The default launch starts on the V12. You can still pass an engine JSON file to start with a particular engine.
+Click a dashboard button or press its shortcut key. The default launch starts on the V12. You can still pass an engine JSON file to start with a particular engine.
 
 | Key | Engine |
 | --- | --- |
@@ -26,11 +26,24 @@ Click a dashboard button or press its number key. The default launch starts on t
 | 3 | 5.0 L cross-plane V8 |
 | 4 | Lexus LFA-inspired V10 with its own drivetrain |
 | 5 | F50-inspired V12 |
+| M | BMW E46 M3 S54 inline-six |
 | 6 | Custom launch file, when present |
 
 Switches preserve road speed, held controls and volume. If the current gear would exceed the incoming redline, Rugir moves up to a suitable gear or selects neutral if none fits. The sound crossfades for 70 ms. When you make several selections quickly, the latest choice takes effect after the current fade. With `--crossover`, only two-bank engines use the balance pipe.
 
 Rugir loads the presets from `examples/v2` at launch. Restart after editing their JSON. A directly loaded `v10.json` appears as **6 Custom** with the standard drivetrain, so you can compare it with **4 LFA V10**.
+
+### BMW E46 M3 preset
+
+Press **M** while driving, click **M3 I6**, or start directly from the repository root.
+
+```powershell
+.\rugir.exe live m3
+```
+
+The [S54 engine file](examples/v2/s54.json) models a naturally aspirated 3.2 L inline-six with an 8,000 RPM limit. The firing order is 1–5–3–6–2–4 at 120° intervals. The two exhaust groups represent cylinders 1–3 and 4–6 on a single inline engine. Selecting this preset or launching the unmodified S54 file activates the six-speed M3 gearing and a 3.62 final drive.
+
+The geometry and firing order follow [BMW's E46 M training manual](https://bmwtechinfo.bmwgroup.com/tech_training_manual/ST041%20E46%20M%20Complete%20Vehicle.pdf). The live model uses [BMW's gearbox ratios](https://www.press.bmwgroup.com/usa/article/attachment/T0022127EN_US/41385#page=3) and approximates the [European M3 torque curve](https://www.bmw-m.com/en/topics/magazine-article-pool/bmw-m3-e46-portraet.html) with a 365 Nm peak. Pipe dimensions, valve timing, inertia, tyre radius and acoustic tuning are estimates.
 
 ### Lexus LFA preset
 

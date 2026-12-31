@@ -16,20 +16,21 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 }
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
-    let files:Vec<str>=["i4","v6","v8","v10","v12"]
+    let files:Vec<str>=["i4","v6","v8","v10","v12","s54"]
     let engines:Vec<Engine>=[]
     let motors:Vec<LiveEngine>=[]
     let slots:Vec<u64>=[]
     let initial:u64=0
     let found=false
-    for i in 0..6 {
-        if i==5 && found {break}
-        let name=if i<5 {files[i]} else {"custom"}
-        let raw=if i==5 {text} else {std.sys.Fs.read_text("examples/v2/$name.json") ?? ""}
+    for i in 0..(files.len()+1) {
+        let custom=i==files.len()
+        if custom && found {break}
+        let name=if custom {"custom"} else {files[i]}
+        let raw=if custom {text} else {std.sys.Fs.read_text("examples/v2/$name.json") ?? ""}
         // A direct v10.json launch keeps the standard chassis. The LFA
         // button always selects its own gearing, even for identical JSON.
-        let lfa=if i==5 {options.lfa} else {i==3}
-        let chosen=i==5 || (raw==text && lfa==options.lfa)
+        let lfa=if custom {options.lfa} else {name=="v10"}
+        let chosen=custom || (raw==text && lfa==options.lfa)
         let .Some(e)=(parse_live(raw) ?? .None) else {
             if chosen {
                 std.sys.Stdio.eprintln("live requires a valid v2 engine JSON file")
@@ -46,7 +47,8 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
             found=true
             initial=engines.len()
         }
-        let motor=start_live(e,lfa)
+        let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3} else {.Standard}
+        let motor=start_live(e,vehicle)
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
         engines.push(move e)
@@ -61,15 +63,15 @@ fn switch_to(mut s:Selector, next:u64) {
     let old=s.motors[s.active].road
     let shaft=s.motors[s.active].shaft
     let limit=s.engines[next].redline_rpm
-    let d=parked(s.motors[next].road.lfa)
+    let d=parked(s.motors[next].road.vehicle)
     d.velocity=old.velocity
     d.gear=old.gear
     d.load=old.load
     let rpm=std.num.min(shaft.rpm,limit)
     if d.gear>0 {
         let sync=d.velocity*30.0/(PI*d.radius)
-        while d.gear<6 && sync*ratio(d.gear,d.lfa)>limit {d.gear+=1}
-        let target=sync*ratio(d.gear,d.lfa)
+        while d.gear<6 && sync*ratio(d.gear,d.vehicle)>limit {d.gear+=1}
+        let target=sync*ratio(d.gear,d.vehicle)
         if target>limit {d.gear=0; d.load=0.0}
         else if target>1200.0 {rpm=target}
     }
@@ -133,8 +135,8 @@ test "live selector keeps road speed, protects redline and crossfades under powe
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
-        assert s.engines.len()==5 && s.active==4
-        assert !s.motors[0].crossover && s.motors[3].road.lfa && s.motors[4].crossover
+        assert s.engines.len()==6 && s.active==4
+        assert !s.motors[0].crossover && s.motors[3].road.vehicle==.Lfa && s.motors[4].crossover
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         s.motors[4].road.velocity=24.0
         s.motors[4].road.gear=1
@@ -148,7 +150,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
         selected_block(mut s,202,mut pcm)
         assert s.active==3
         for i in 0..6 {selected_block(mut s,202,mut pcm)}
-        let choices:Vec<i32>=[2,1,0,4]
+        let choices:Vec<i32>=[2,5,1,0,4]
         for i in 0..choices.len() {
             let target=choices[i]
             for j in 0..7 {
@@ -164,5 +166,32 @@ test "live selector keeps road speed, protects redline and crossfades under powe
             assert s.active==target.to_u64()
             assert s.motors[s.active].road.gear==2
         }
+    }
+}
+
+test "E46 M3 starts with S54 firing order, two collectors and BMW gearing" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/s54.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        assert s.slots[s.active]==6
+        let e=s.engines[s.active]
+        assert e.cylinders.len()==6 && e.redline_rpm==8000.0
+        let order:Vec<u64>=[1,5,3,6,2,4]
+        for i in 0..6 {
+            assert e.cylinders[i].id==order[i] && e.cylinders[i].bank==i%2
+            assert e.cylinders[i].fire_deg==120.0*i.to_f64()
+        }
+        assert s.motors[s.active].road.vehicle==.M3
+        assert bounded(s.motors[s.active].swept*1000.0,3.245,3.247)
+        assert bounded(ratio(1,.M3),15.31,15.32) && bounded(ratio(6,.M3),3.00,3.01)
+        assert m3_torque(4900.0)==365.0
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        for i in 0..300 {
+            let cmd:i32=if i==0 || i==240 {512} else {502}
+            selected_block(mut s,cmd,mut pcm)
+            if i==239 {assert bounded(s.motors[s.active].shaft.rpm,6500.0,8000.0)}
+        }
+        assert s.motors[s.active].road.gear==2 && s.motors[s.active].road.load>0.5
+        assert bounded(s.motors[s.active].shaft.rpm,4300.0,6000.0)
     }
 }

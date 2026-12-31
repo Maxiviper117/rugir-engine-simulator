@@ -76,7 +76,7 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
     let _mix=advance_waveguide(e,mut motor.pipes,motor.sources,LIVE_RATE)
     let r=motor.shaft
     let speed=r.rpm/e.redline_rpm
-    let target=if motor.road.lfa {clamp((r.rpm-2850.0)/300.0,0.0,1.0)}
+    let target=if motor.road.vehicle==.Lfa {clamp((r.rpm-2850.0)/300.0,0.0,1.0)}
         else {clamp((speed+0.45*r.plate+0.14*motor.road.load-0.62)/0.30,0.0,1.0)}
     for i in 0..motor.banks.len() {
         motor.banks[i].flow=motor.banks[i].arrivals[at]
@@ -107,7 +107,7 @@ test "live V12 exhaust impulse stays in its bank unless the crossover is enabled
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
         for trial in 0..3 {
-            let motor=start_live(e,false)
+            let motor=start_live(e,.Standard)
             motor.crossover=trial==2
             let i=trial%2
             let bank=e.cylinders[i].bank

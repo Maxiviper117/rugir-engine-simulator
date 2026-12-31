@@ -1,9 +1,17 @@
 namespace rugir.coupled
 
+@derive(Copy, Eq)
+enum Vehicle { Standard, Lfa, M3 }
+
 // Lexus LFA technical specifications include both a front counter gear
 // and final drive. The default uses F50 overall ratios (manual 1.8).
-fn ratio(gear:u64, lfa:bool) -> f64 {
-    if lfa {
+fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
+    if vehicle==.M3 {
+        let box=if gear==1 {4.23} else if gear==2 {2.53} else if gear==3 {1.67}
+            else if gear==4 {1.23} else if gear==5 {1.0} else if gear==6 {0.83} else {0.0}
+        return box*3.62
+    }
+    if vehicle==.Lfa {
         let box=if gear==1 {3.231} else if gear==2 {2.188} else if gear==3 {1.609}
             else if gear==4 {1.233} else if gear==5 {0.970} else if gear==6 {0.795} else {0.0}
         return box*1.259*3.417
@@ -17,12 +25,14 @@ const EFFICIENCY:f64=0.93
 
 @derive(Copy)
 struct Drive {
-    lfa:bool, radius:f64, mass:f64,
+    vehicle:Vehicle, radius:f64, mass:f64,
     gear:u64, velocity:f64, load:f64, braking:bool, shift:f64, blocked:f64
 }
 
-fn parked(lfa:bool) -> Drive {
-    Drive {lfa:lfa,radius:if lfa {0.338} else {0.321},mass:if lfa {1480.0} else {1380.0},
+fn parked(vehicle:Vehicle) -> Drive {
+    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324 }
+    let mass=match vehicle { .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0 }
+    Drive {vehicle:vehicle,radius:radius,mass:mass,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
 
@@ -44,9 +54,9 @@ fn select_gear(mut d:Drive, command:i32, redline:f64) {
     // Re-entering from neutral at speed must not leave the driver stuck
     // behind a blocked first gear. Pick the lowest permissible ratio.
     if d.gear==0 {
-        while next<6 && d.velocity*ratio(next,d.lfa)/d.radius*30.0/PI>redline {next+=1}
+        while next<6 && d.velocity*ratio(next,d.vehicle)/d.radius*30.0/PI>redline {next+=1}
     }
-    if d.velocity*ratio(next,d.lfa)/d.radius*30.0/PI>redline {
+    if d.velocity*ratio(next,d.vehicle)/d.radius*30.0/PI>redline {
         d.blocked=0.7
         return
     }
@@ -62,6 +72,14 @@ fn controls(mut d:Drive, input:i32, redline:f64) -> f64 {
     if d.braking {0.0} else if held==2 {1.0} else if held==1 {0.16} else {0.0}
 }
 
+// Approximate European S54 curve anchored at 365 Nm at 4900 rpm and
+// 252 kW at 7900 rpm. The low-speed shape is an estimate.
+fn m3_torque(rpm:f64) -> f64 {
+    if rpm<2500.0 {210.0+110.0*rpm/2500.0}
+    else if rpm<4900.0 {320.0+45.0*(rpm-2500.0)/2400.0}
+    else {365.0-60.0*clamp((rpm-4900.0)/3000.0,0.0,1.0)}
+}
+
 fn lfa_torque(rpm:f64) -> f64 {
     if rpm<3700.0 {300.0+132.0*rpm/3700.0}
     else if rpm<6800.0 {432.0+48.0*(rpm-3700.0)/3100.0}
@@ -75,7 +93,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let dt=1.0/LIVE_RATE
     d.shift=std.num.max(0.0,d.shift-dt)
     d.blocked=std.num.max(0.0,d.blocked-dt)
-    let k=ratio(d.gear,d.lfa)/d.radius
+    let k=ratio(d.gear,d.vehicle)/d.radius
     let sync=d.velocity*k*30.0/PI
     let request=if d.shift>0.10 {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
     let response=if d.shift>0.10 && request<r.plate {0.0025} else {0.00055}
@@ -85,9 +103,13 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let speed=r.rpm*PI/30.0
     let loss=e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*speed
     let x=r.rpm/e.redline_rpm-0.72
-    // Interpolate the LFA brake torque envelope, adding back the shaft
+    // Interpolate brake torque envelopes, adding back the shaft
     // losses that the integrator subtracts below.
-    let torque=if d.lfa {lfa_torque(r.rpm)+loss} else {1160000.0*swept/(4.0*PI)*(1.0-0.85*x*x)}
+    let torque=match d.vehicle {
+        .Lfa => lfa_torque(r.rpm)+loss,
+        .M3 => m3_torque(r.rpm)+loss,
+        .Standard => 1160000.0*swept/(4.0*PI)*(1.0-0.85*x*x)
+    }
     let coast=clamp((r.rpm-950.0)/350.0,0.0,1.0)
     let governor=(1.0-coast)*loss
     let grip=d.mass*9.81*1.2*0.58/(1.0-1.2*0.18)
@@ -96,7 +118,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     // With a short first gear the tyres can reach their grip limit
     // before the clutch locks. Trim engine torque to prevent a sustained
     // unloaded flare while the wheels are still catching up.
-    if d.lfa && k>0.0 && d.shift<0.10 {
+    if d.vehicle!=.Standard && k>0.0 && d.shift<0.10 {
         drive=std.num.min(drive,drag+grip/(k*EFFICIENCY))
     }
     let inertia=e.crankshaft.inertia_kg_m2
@@ -133,7 +155,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
 test "six-speed launch, upshifts, rev matching, neutral and braking" {
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
-        let d=parked(false)
+        let d=parked(.Standard)
         let r=idle()
         let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*e.cylinders.len().to_f64()
         let pedal=controls(mut d,12,e.redline_rpm)
@@ -179,13 +201,13 @@ test "LFA V10 launch, bypass and upshift under load" {
         assert strict_engine(text)?
         let e=std.json.decode<Engine>(text)?
         assert validate_engine(e,0.02)=="" && e.cylinders.len()==10
-        let m=start_live(e,true)
+        let m=start_live(e,.Lfa)
         assert bounded(m.swept*1000.0,4.80,4.81)
         for i in 0..10 {
             assert e.cylinders[i].bank==i%2 && e.cylinders[i].fire_deg==72.0*i.to_f64()
         }
-        assert bounded(ratio(1,true),13.89,13.91)
-        assert bounded(ratio(6,true),3.41,3.43)
+        assert bounded(ratio(1,.Lfa),13.89,13.91)
+        assert bounded(ratio(6,.Lfa),3.41,3.43)
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         let pedal=controls(mut m.road,12,e.redline_rpm)
         let energy=0.0
