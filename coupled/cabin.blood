@@ -1,12 +1,12 @@
 namespace rugir.coupled
 
 struct Cabin {
-    inside:bool, mix:f64, lowpass:f64, left:f64, right:f64, buffet:f64,
+    inside:bool, mix:f64, lowpass:f64, left:f64, right:f64,
     body:HeaderResonance, cavity:HeaderResonance, tunnel:HeaderResonance, panel:HeaderResonance
 }
 
 fn new_cabin(v:Voice) -> Cabin {
-    Cabin {inside:false,mix:0.0,lowpass:lowpass_coeff(v.cutoff_hz,LIVE_RATE),left:0.0,right:0.0,buffet:0.0,
+    Cabin {inside:false,mix:0.0,lowpass:lowpass_coeff(v.cutoff_hz,LIVE_RATE),left:0.0,right:0.0,
         body:header_resonance(v.body_hz,2.0,0.35,1.0/LIVE_RATE),
         cavity:header_resonance(240.0,2.4,0.20,1.0/LIVE_RATE),
         panel:header_resonance(3200.0,1.4,0.42*v.rasp,1.0/LIVE_RATE),
@@ -23,13 +23,10 @@ fn listener(mut c:Cabin,rider:bool,exhaust:(f64,f64),air:f64,tick:f64,box:f64,li
     c.right+=c.lowpass*(exhaust.1-c.right)
     let outside=air+tick+0.38*box+0.22*line
     if rider {
-        // Bring out the airbox pulse at the bars. The bike's road stem
-        // carries speed-dependent airflow. Low-pass it near 80 Hz for
-        // helmet buffeting that continues through a torque cut.
-        c.buffet+=0.0104*(line-c.buffet)
+        // Bring out the low airbox pulse at the bars.
         let pulse=header_step(mut c.body,air)
         let mid=header_step(mut c.cavity,air)
-        let close=1.35*(air+pulse-1.25*mid)+1.15*tick+0.85*box+0.75*line+16.0*c.buffet
+        let close=1.35*(air+pulse-1.25*mid)+1.15*tick+0.85*box+0.75*line
         let common=outside+x*(close-outside)
         return ((1.0-x)*exhaust.0+0.40*x*c.left+common,(1.0-x)*exhaust.1+0.40*x*c.right+common)
     }

@@ -62,10 +62,11 @@ fn spatial(mut s:Stage,dry:(f64,f64),speed:f64,at:u64) -> (f64,f64) {
 
 fn surface(mut s:Stage,d:Drive) -> f64 {
     let noise=live_noise(mut s.seed)
+    let skid=0.032*clamp(std.f64.abs(d.axle.spin)*0.15,0.0,1.0)*noise
+    if d.vehicle==.Mt10 {return skid}
     s.wind+=0.08*(noise-s.wind)
-    let skid=clamp(std.f64.abs(d.axle.spin)*0.15,0.0,1.0)
     let road=clamp(d.velocity/75.0,0.0,1.0)
-    0.11*s.wind*road+0.032*skid*noise
+    0.11*s.wind*road+skid
 }
 
 fn stem(mut s:Stage,at:u64,i:u64,x:f64) -> f64 {
@@ -125,19 +126,22 @@ test "tunnel reflections arrive separately and diffuse into a fading tail" {
     }
 }
 
-test "MT-10 rider airflow persists through shifts and fades at rest" {
-    let c=new_cabin(base_voice())
-    c.inside=true
+test "MT-10 road stem only carries tyre slip, even at speed" {
     let s=open_air()
     let d=parked(.Mt10)
     d.velocity=45.0
-    d.quick=.Up
-    let energy=0.0
-    for i in 0..9600 {
-        if i==7200 {d.velocity=0.0; d.quick=.Off}
-        let y=listener(mut c,true,(0.0,0.0),0.0,0.0,0.0,surface(mut s,d))
-        if i>=3600 && i<7200 {energy+=y.0*y.0}
-        if i>9400 {assert std.f64.abs(y.0)<0.0001}
+    for i in 0..LIVE_FRAMES {
+        let x=surface(mut s,d)
+        assert x==0.0
     }
-    assert bounded(energy/3600.0,0.0001,0.02)
+    d.axle.spin=2.0
+    let slip=surface(mut s,d)
+    assert std.f64.abs(slip)>0.0
+    d.axle.spin=0.0
+    let coast=surface(mut s,d)
+    assert coast==0.0
+    let car=parked(.Standard)
+    car.velocity=d.velocity
+    let road=surface(mut s,car)
+    assert std.f64.abs(road)>0.0
 }
