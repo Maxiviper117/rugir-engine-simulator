@@ -49,7 +49,7 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         }
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
             else if name=="p60" {.Gtr} else {.Standard}
-        let motor=tuned_live(e,vehicle,voice_for(name))
+        let motor=if custom {start_live(e,vehicle)} else {tuned_live(e,vehicle,voice_for(name))}
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
         engines.push(move e)
