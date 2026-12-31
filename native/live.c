@@ -1,0 +1,326 @@
+// Windows host only. Blood owns all simulation and audio synthesis.
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#include <stdio.h>
+
+// WinMM can return completed headers in batches about 50 ms apart.
+// Keep 80 ms queued so delayed notifications do not starve playback.
+enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 496, MAX_ENGINES = 6 };
+static HWAVEOUT device;
+static HANDLE completed, ready, ui;
+static WAVEHDR queue[BLOCKS];
+static int16_t buffers[BLOCKS][SAMPLES];
+static unsigned cursor;
+
+// The UI thread can block in a window drag without stopping playback.
+// Only scalar snapshots cross threads after initialization.
+static HWND panel;
+static volatile LONG keys, rpm, throttle, limiting, volume = 35;
+static volatile LONG pending, gear, kmh, load, drive_state;
+static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
+static int engine_count;
+static volatile LONG requested, current;
+static const wchar_t *const short_name[] = {L"",L"I4",L"V6",L"V8",L"LFA V10",L"V12",L"Custom"};
+
+static RECT tab_rect(int index) {
+    RECT r={28+610*index/engine_count,70,22+610*(index+1)/engine_count,106};
+    return r;
+}
+
+static int tab_at(POINT point) {
+    for (int i=0; i<engine_count; ++i) {
+        RECT r=tab_rect(i);
+        if (PtInRect(&r,point)) return i;
+    }
+    return -1;
+}
+static HFONT small, digits, title;
+static const COLORREF white = RGB(244,245,234), muted = RGB(160,171,180),
+    orange = RGB(255,104,49), red = RGB(255,69,65), track = RGB(49,56,63);
+
+static LONG read_state(volatile LONG *p) {
+    return InterlockedCompareExchange(p, 0, 0);
+}
+
+static void fill(HDC dc, int x, int y, int w, int h, COLORREF color) {
+    RECT rect = {x,y,x+w,y+h};
+    SetDCBrushColor(dc, color);
+    FillRect(dc, &rect, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+
+static void label(HDC dc, int x, int y, HFONT font, COLORREF color, const wchar_t *s) {
+    SelectObject(dc, font);
+    SetTextColor(dc, color);
+    TextOutW(dc, x, y, s, lstrlenW(s));
+}
+
+static void draw(HDC dest) {
+    HDC dc = CreateCompatibleDC(dest);
+    HBITMAP bitmap = CreateCompatibleBitmap(dest, WIDTH, HEIGHT);
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    SetBkMode(dc, TRANSPARENT);
+    fill(dc,0,0,WIDTH,HEIGHT,RGB(17,21,25));
+    label(dc,28,20,title,orange,L"RUGIR");
+    label(dc,122,24,small,muted,L"6-SPEED   /   LIVE");
+    RECT name = {285,24,632,50};
+    SelectObject(dc,small);
+    SetTextColor(dc,white);
+    int active=read_state(&current);
+    int redline=engines[active].redline;
+    DrawTextW(dc,engines[active].name,-1,&name,DT_RIGHT|DT_END_ELLIPSIS|DT_SINGLELINE|DT_NOPREFIX);
+    fill(dc,28,58,604,1,track);
+
+    wchar_t text[64];
+    for (int i=0; i<engine_count; ++i) {
+        RECT r=tab_rect(i);
+        int slot=engines[i].slot;
+        fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,i==active ? orange : track);
+        SetTextColor(dc,i==active ? RGB(17,21,25) : white);
+        swprintf(text,64,L"%d   %ls",slot,short_name[slot]);
+        DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    }
+    SetViewportOrgEx(dc,0,52,NULL);
+    int speed = read_state(&rpm), pedal = read_state(&throttle);
+    swprintf(text,64,L"%d",speed);
+    label(dc,24,65,digits,white,text);
+    label(dc,288,128,title,muted,L"RPM");
+    swprintf(text,64,L"LIMIT   %d",redline);
+    label(dc,510,128,small,muted,text);
+    if (read_state(&limiting)) label(dc,510,93,title,red,L"FUEL CUT");
+    for (int i=0; i<55; ++i) {
+        COLORREF color = i>=50 ? red : orange;
+        fill(dc,28+i*11,170,9,36,(i*redline < speed*55) ? color : track);
+    }
+    int selected=read_state(&gear), power=read_state(&load), state=read_state(&drive_state);
+    label(dc,28,221,small,muted,L"GEAR");
+    if (selected) swprintf(text,64,L"%d",selected);
+    else swprintf(text,64,L"N");
+    label(dc,85,215,title,orange,text);
+    swprintf(text,64,L"%3d km/h",(int)read_state(&kmh));
+    label(dc,156,215,title,white,text);
+    if (state==3) label(dc,316,221,small,red,L"SHIFT BLOCKED");
+    else if (state==2) label(dc,316,221,small,red,L"BRAKING");
+    else if (state==1) label(dc,316,221,small,orange,L"SHIFTING");
+    else label(dc,316,221,small,muted,selected ? L"IN GEAR" : L"NEUTRAL");
+    swprintf(text,64,L"VOLUME   %d%%",(int)read_state(&volume));
+    label(dc,510,221,small,muted,text);
+    fill(dc,28,259,604,1,track);
+    swprintf(text,64,L"THROTTLE   %3d%%",pedal);
+    label(dc,28,275,small,white,text);
+    fill(dc,195,281,437,7,track);
+    fill(dc,195,281,437*pedal/100,7,orange);
+    swprintf(text,64,L"LOAD           %3d%%",power);
+    label(dc,28,307,small,white,text);
+    fill(dc,195,313,437,7,track);
+    fill(dc,195,313,437*power/100,7,RGB(80,209,183));
+    fill(dc,28,345,604,1,track);
+    label(dc,28,364,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
+    label(dc,28,398,small,muted,L"N   Neutral             - / +   Volume             Esc   Exit");
+    SetViewportOrgEx(dc,0,0,NULL);
+    BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+
+static LONG key_mask(WPARAM key) {
+    switch (key) {
+    case 'S': return 1;
+    case 'W': return 2;
+    case VK_UP: return 4;
+    case VK_SPACE: return 8;
+    case VK_DOWN: return 16;
+    default: return 0;
+    }
+}
+
+static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
+    switch (msg) {
+    case WM_LBUTTONDOWN: {
+        POINT point={(short)LOWORD(data),(short)HIWORD(data)};
+        int index=tab_at(point);
+        if (index>=0) InterlockedExchange(&requested,index);
+        return 0;
+    }
+    case WM_SETCURSOR: {
+        POINT point;
+        if (LOWORD(data)==HTCLIENT && GetCursorPos(&point) && ScreenToClient(w,&point) && tab_at(point)>=0) {
+            SetCursor(LoadCursorW(NULL,MAKEINTRESOURCEW(32649)));
+            return TRUE;
+        }
+        break;
+    }
+    case WM_KEYDOWN:
+        if (key==VK_ESCAPE) DestroyWindow(w);
+        else if (key_mask(key)) InterlockedOr(&keys,key_mask(key));
+        else if (key>='1' && key<='6') {
+            for (int i=0; i<engine_count; ++i)
+                if (engines[i].slot==(int)key-'0') InterlockedExchange(&requested,i);
+        }
+        // Latch a tap until the audio thread polls. Ignore key auto-repeat.
+        else if ((key=='E' || key=='Q' || key=='N') && !(data & (1L<<30)))
+            InterlockedExchange(&pending,key=='E' ? 1 : key=='Q' ? 2 : 3);
+        else if ((key==VK_OEM_PLUS || key==VK_ADD) && read_state(&volume)<100)
+            InterlockedExchangeAdd(&volume,5);
+        else if ((key==VK_OEM_MINUS || key==VK_SUBTRACT) && read_state(&volume)>0)
+            InterlockedExchangeAdd(&volume,-5);
+        return 0;
+    case WM_KEYUP:
+        if (key_mask(key)) InterlockedAnd(&keys,~key_mask(key));
+        return 0;
+    case WM_KILLFOCUS: InterlockedExchange(&keys,0); InterlockedExchange(&pending,0); return 0;
+    case WM_TIMER: InvalidateRect(w,NULL,FALSE); return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(w,&paint);
+        draw(dc);
+        EndPaint(w,&paint);
+        return 0;
+    }
+    case WM_DESTROY:
+        InterlockedExchange(&keys,-1);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(w,msg,key,data);
+}
+
+static HFONT font(int size, int weight, const wchar_t *face) {
+    return CreateFontW(-size,0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,face);
+}
+
+static DWORD WINAPI dashboard(void *unused) {
+    (void)unused;
+    WNDCLASSW wc = {0};
+    wc.lpfnWndProc = events;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.hCursor = LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
+    wc.lpszClassName = L"RugirLive";
+    DWORD style = WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
+    RECT rect = {0,0,WIDTH,HEIGHT};
+    AdjustWindowRect(&rect,style,FALSE);
+    if (RegisterClassW(&wc)) {
+        panel = CreateWindowW(wc.lpszClassName,L"Rugir Live",style,
+            CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,
+            NULL,NULL,wc.hInstance,NULL);
+    }
+    SetEvent(ready);
+    if (!panel) return 1;
+    small = font(16,600,L"Segoe UI");
+    title = font(24,800,L"Segoe UI");
+    digits = font(104,700,L"Consolas");
+    SetTimer(panel,1,30,NULL);
+    ShowWindow(panel,SW_SHOW);
+    MSG msg;
+    while (GetMessageW(&msg,NULL,0,0)>0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    InterlockedExchange(&keys,-1);
+    DeleteObject(small);
+    DeleteObject(title);
+    DeleteObject(digits);
+    return 0;
+}
+
+void rugir_live_close(void) {
+    if (device) {
+        waveOutReset(device);
+        for (int i=0; i<BLOCKS; ++i)
+            if (queue[i].dwFlags & WHDR_PREPARED)
+                waveOutUnprepareHeader(device,&queue[i],sizeof(WAVEHDR));
+        waveOutClose(device);
+    }
+    if (ui) {
+        if (panel && read_state(&keys)>=0) PostMessageW(panel,WM_CLOSE,0,0);
+        WaitForSingleObject(ui,INFINITE);
+        CloseHandle(ui);
+    }
+    if (ready) CloseHandle(ready);
+    if (completed) CloseHandle(completed);
+}
+
+void rugir_live_add(uint64_t slot, const uint8_t *name, size_t length, double limit) {
+    if (engine_count>=MAX_ENGINES || slot<1 || slot>MAX_ENGINES) return;
+    int i=engine_count++;
+    engines[i].slot=(int)slot;
+    engines[i].redline=(int)limit;
+    MultiByteToWideChar(CP_UTF8,0,(const char *)name,(int)length,engines[i].name,128);
+}
+
+int32_t rugir_live_open(uint64_t initial) {
+    WAVEFORMATEX fmt = {WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
+    if (initial>=(uint64_t)engine_count) return 1;
+    current=requested=(LONG)initial;
+    completed = CreateEventW(NULL,FALSE,FALSE,NULL);
+    ready = CreateEventW(NULL,FALSE,FALSE,NULL);
+    if (!completed || !ready) goto fail;
+    if (waveOutOpen(&device,WAVE_MAPPER,&fmt,(DWORD_PTR)completed,0,CALLBACK_EVENT)) goto fail;
+    for (int i=0; i<BLOCKS; ++i) {
+        queue[i].lpData = (LPSTR)buffers[i];
+        queue[i].dwBufferLength = sizeof(buffers[i]);
+        if (waveOutPrepareHeader(device,&queue[i],sizeof(WAVEHDR))) goto fail;
+    }
+    ui = CreateThread(NULL,0,dashboard,NULL,0,NULL);
+    if (!ui || WaitForSingleObject(ready,INFINITE)!=WAIT_OBJECT_0 || !panel) goto fail;
+    return 0;
+fail:
+    rugir_live_close();
+    return 1;
+}
+
+int32_t rugir_live_input(void) {
+    LONG state = read_state(&keys);
+    if (state<0) return -1;
+    LONG held=(state & 24) ? 4 : (state & 6) ? 2 : (state & 1);
+    return 100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
+}
+
+int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,
+                         uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
+    if (count!=SAMPLES || active>=(uint64_t)engine_count) return 1;
+    WAVEHDR *block = &queue[cursor];
+    while (block->dwFlags & WHDR_INQUEUE) {
+        if (WaitForSingleObject(completed,1000)!=WAIT_OBJECT_0) return 1;
+    }
+    static double gain;
+    double target = read_state(&volume)*0.01;
+    for (size_t i=0; i<count; i+=2) {
+        gain += 0.004*(target-gain);
+        buffers[cursor][i]=(int16_t)(pcm[i]*gain*32767.0);
+        buffers[cursor][i+1]=(int16_t)(pcm[i+1]*gain*32767.0);
+    }
+    InterlockedExchange(&rpm,(LONG)(speed+0.5));
+    InterlockedExchange(&throttle,(LONG)(plate*100+0.5));
+    InterlockedExchange(&limiting,cut);
+    InterlockedExchange(&gear,(LONG)selected);
+    InterlockedExchange(&kmh,(LONG)(velocity+0.5));
+    InterlockedExchange(&load,(LONG)(demand*100+0.5));
+    InterlockedExchange(&drive_state,status);
+    InterlockedExchange(&current,(LONG)active);
+    cursor=(cursor+1)%BLOCKS;
+    return waveOutWrite(device,block,sizeof(WAVEHDR))!=MMSYSERR_NOERROR;
+}
+#else
+void rugir_live_add(uint64_t slot, const uint8_t *name, size_t length, double limit) {
+    (void)slot; (void)name; (void)length; (void)limit;
+}
+int32_t rugir_live_open(uint64_t initial) {
+    (void)initial;
+    return -1;
+}
+void rugir_live_close(void) {}
+int32_t rugir_live_input(void) { return -1; }
+int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,
+                         uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
+    (void)selected; (void)velocity; (void)demand; (void)status; (void)active;
+    (void)pcm; (void)count; (void)speed; (void)plate; (void)cut;
+    return 1;
+}
+#endif

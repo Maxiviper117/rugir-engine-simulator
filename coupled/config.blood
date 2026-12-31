@@ -163,9 +163,9 @@ fn check_valve(v: Valve) -> bool {
     v.count >= 1 && v.count <= 4 && bounded(v.discharge,0.1,1.0)
 }
 
-fn validate(e: Engine, s: Scenario) -> str {
+fn validate_engine(e: Engine, cell_size: f64) -> str {
     if e.combustion.model!="wiebe" {return "invalid combustion model"}
-    if e.schema_version != 2 || s.schema_version != 2 { return "schema_version must be 2" }
+    if e.schema_version != 2 { return "schema_version must be 2" }
     if e.name.len() == 0 || e.name.len() > 128 || !bounded(e.bore_mm,30.0,150.0) ||
        !bounded(e.stroke_mm,25.0,160.0) || !bounded(e.rod_mm,e.stroke_mm*0.7,400.0) ||
        !bounded(e.compression_ratio,5.0,20.0) || !bounded(e.redline_rpm,1000.0,20000.0) {
@@ -208,8 +208,8 @@ fn validate(e: Engine, s: Scenario) -> str {
         if b.outlet_model!="radiation" || b.pipe_wall_model!="physical" || b.jet_model!="strouhal" {
             return "expected radiation, physical walls and Strouhal jet"
         }
-        if b.chamber_id>b.diameter_m && (b.start_m<s.cell_size_m || b.chamber_m<s.cell_size_m ||
-            b.length_m-b.start_m-b.chamber_m<s.cell_size_m) {return "unresolved chamber"}
+        if b.chamber_id>b.diameter_m && (b.start_m<cell_size || b.chamber_m<cell_size ||
+            b.length_m-b.start_m-b.chamber_m<cell_size) {return "unresolved chamber"}
         if e.resonators.len()!=0 {return "no side branches in segmented case"}
         if !bounded(b.start_m,0.05,b.length_m-0.1) || !bounded(b.chamber_m,0.05,b.length_m-b.start_m-0.05) || !bounded(b.chamber_id,b.diameter_m,0.18) || b.outlet_diameter_m!=b.diameter_m {return "invalid chamber"}
         if !bounded(b.length_m,0.1,5.0) || !bounded(b.diameter_m,0.02,0.2) || !bounded(b.outlet_diameter_m,0.02,0.2) ||
@@ -224,6 +224,14 @@ fn validate(e: Engine, s: Scenario) -> str {
         for j in 0..e.cylinders.len() { if e.cylinders[j].bank == i { members += 1 } }
         if members == 0 { return "exhaust bank has no cylinders" }
     }
+    ""
+}
+
+fn validate(e: Engine, s: Scenario) -> str {
+    let error=validate_engine(e,s.cell_size_m)
+    if error!="" {return error}
+    if s.schema_version != 2 {return "schema_version must be 2"}
+    let c=e.combustion
     if s.exhaust_solver!="gasdynamics-rk2" || !bounded(s.cell_size_m,0.005,0.12) {return "requires RK2 and valid cell size"}
     if !bounded(s.plate_tau_s,0.005,0.5) || !bounded(s.plate_slew_per_s,1.0,100.0) ||
        !bounded(s.dfco_delay_s,0.0,1.0) || !bounded(s.dfco_resume_rpm,500.0,5000.0) ||

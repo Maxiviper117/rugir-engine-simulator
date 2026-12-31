@@ -2,11 +2,80 @@
 
 **Physics-driven combustion engine sound synthesis, written in Blood.**
 
-Rugir ("to roar" in Portuguese) is an experimental headless engine simulator. It synthesizes sound from engine geometry, combustion, gas flow and mechanical vibration using physics and conventional DSP only. The CLI accepts detailed JSON engine and driving scenarios and exports audio stems alongside numerical telemetry.
+Rugir ("to roar" in Portuguese) is an experimental engine simulator. It synthesizes sound from engine geometry, combustion, gas flow and mechanical vibration using physics and conventional DSP only. The CLI accepts detailed JSON engine and driving scenarios and exports audio stems alongside numerical telemetry.
 
 > Research prototype: not a calibrated engine-design or dyno tool. Physical fidelity and perceptual realism are work in progress. The high-resolution models currently run offline, not in real time.
 
-## Quick start
+## Live engines on Windows
+
+From the repository root in PowerShell, build once and launch the dashboard.
+
+```powershell
+blood build --release --opt 3 -o rugir.exe
+.\rugir.exe live
+```
+
+### Switch engines while driving
+
+Click a dashboard button or press its number key. The default launch starts on the V12. You can still pass an engine JSON file to start with a particular engine.
+
+| Key | Engine |
+| --- | --- |
+| 1 | 2.0 L inline-four |
+| 2 | 3.0 L V6 |
+| 3 | 5.0 L cross-plane V8 |
+| 4 | Lexus LFA-inspired V10 with its own drivetrain |
+| 5 | F50-inspired V12 |
+| 6 | Custom launch file, when present |
+
+Switches preserve road speed, held controls and volume. If the current gear would exceed the incoming redline, Rugir moves up to a suitable gear or selects neutral if none fits. The sound crossfades for 70 ms. When you make several selections quickly, the latest choice takes effect after the current fade. With `--crossover`, only two-bank engines use the balance pipe.
+
+Rugir loads the presets from `examples/v2` at launch. Restart after editing their JSON. A directly loaded `v10.json` appears as **6 Custom** with the standard drivetrain, so you can compare it with **4 LFA V10**.
+
+### Lexus LFA preset
+
+For the Lexus LFA-inspired V10, launch from the repository root with
+
+```powershell
+.\rugir.exe live lfa
+```
+
+This preset loads [v10.json](examples/v2/v10.json) with the LFA's six transmission ratios, counter gear, final drive and 1,480 kg vehicle mass. Its 4.8 L V10 has an 88 mm bore, 79 mm stroke, 12:1 compression and a 9,000 RPM redline. Try shifting around 8,500 RPM. A simplified torque curve peaks at 480 Nm at 6,800 RPM. A traction limit controls wheel torque at launch.
+
+The [Lexus specifications](https://media.lexus.co.uk/lexus-lfa/) and [sound design notes](https://prensa.lexusauto.es/wp-content/uploads/2009/10/Dossier%20Lexus_LFA%20ingles.pdf#page=10) inform the preset. Each bank has five equal-length primaries. The live model opens the exhaust bypass and blends in a secondary intake resonance around 3,000 RPM. It retains separate bank outputs. The real car's shared silencer and three outlets are approximated. Cylinder IDs label alternating 72-degree firing events. Pipe dimensions, cam timing, effective tyre radius, inertia and acoustic gains are estimates.
+
+The v2 file works independently with the existing CLI. For example, `./rugir validate examples/v2/v10.json examples/v2/6500.json` checks an offline scenario. Passing the engine file directly to `live` uses the standard chassis and audio settings. Use `live lfa` for the matching drivetrain and intake tuning.
+
+### Keyboard controls
+
+Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch engages automatically. Hold **Space** to stop and tap **N** to free-rev again.
+
+Use the **Rugir Live** window with a Windows playback device that supports 48 kHz stereo. Volume starts at 35%. The terminal stays occupied until the window closes.
+
+| Key | Action |
+| --- | --- |
+| Hold W or Up | Full throttle |
+| Hold S | Light throttle (16%) |
+| E / Q | Shift up / down one gear |
+| N | Select neutral |
+| Space or Down | Brake, overriding the throttle |
+| Release the keys or switch windows | Lift off and coast in gear, or return to idle in neutral |
+| − / + | Adjust playback volume in 5% steps |
+| Esc | Close the dashboard and stop audio |
+
+The default chassis uses the overall ratios from [the F50 owner’s manual, section 1.8](https://s7abe6bda7f063e33.jimcontent.com/download/version/1669887570/module/13251492249/name/Ferrari%20F50%20Owner%27s%20Manual.pdf#page=17). The level-road model uses the vehicle settings from `examples/v2/third.json` as defaults for direct engine-file launches. It accounts for wheel inertia, grip, rolling resistance, drag and engine braking. The dashboard shows speed in km/h and estimated positive engine load as a percentage of available torque. Load affects cylinder pulses, intake sound and the exhaust bypass.
+
+Each gear change takes about 0.26 seconds at speed. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
+
+Live mode uses a 950 RPM idle governor, an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host handles input and display and queues up to eight blocks (80 ms) for smooth playback when Windows batches audio notifications.
+
+By default each bank has its own collector, silencer, bypass valve and acoustic delays. The two virtual microphones hear both outlets with different travel times and levels. Intake and mechanical sound are shared. Adjust each bank's `microphone_distance_m` and `pan` in the v2 engine JSON to change the stereo image. The bypass responds to throttle and RPM. Its timing and the resonances are approximations tuned by ear.
+
+For comparison, append `--crossover` to the live command on two-bank engines. This enables a simplified low-frequency balance pipe between banks. Omit it to keep the V12 exhausts independent.
+
+Live mode takes a v2 engine file only. It skips the offline thermodynamic and finite-volume gas solvers, so expect differences in sound and RPM response. Use the offline commands below for scenario playback, driving loads, WAV stems and telemetry.
+
+## Offline quick start
 
 Install [Blood v0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and a compatible native compiler (Clang was used for the Linux development build). From the repository root:
 

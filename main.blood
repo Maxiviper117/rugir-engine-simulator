@@ -12,8 +12,22 @@ pub fn main() -> u8 fails {std.sys.IoError,std.Malformed,std.json.Bad} {
             std.sys.write_text(args[1],csv)?
             return 0
         }
+        if args.len()>=1 && args[0]=="live" {
+            if args.len()>3 || (args.len()==3 && (args[1]=="--crossover" || args[2]!="--crossover")) {
+                std.sys.Stdio.eprintln("Usage: rugir live [ENGINE.json|lfa] [--crossover]")
+                return 2
+            }
+            let lfa=args.len()>=2 && args[1]=="lfa"
+            let crossover=args.len()>=2 && args[args.len()-1]=="--crossover"
+            let path=if args.len()==1 || args[1]=="--crossover" {"examples/v2/v12.json"} else if lfa {"examples/v2/v10.json"} else {args[1]}
+            let engine=std.sys.Fs.read_text(path)?
+            provide {rugir.coupled.LiveHost} {
+                let options=rugir.coupled.LiveOptions {crossover:crossover,lfa:lfa}
+                return rugir.coupled.live(engine,options)
+            }
+        }
         if args.len()<3 {
-            std.sys.Stdio.write_out("Usage: rugir validate ENGINE.json RUN.json | rugir render|render-f32 ENGINE.json RUN.json OUT.wav\n")?
+            std.sys.Stdio.write_out("Usage: rugir live [ENGINE.json|lfa] [--crossover] | rugir validate ENGINE.json RUN.json | rugir render|render-f32 ENGINE.json RUN.json OUT.wav\n")?
             return 2
         }
         let command=args[0]

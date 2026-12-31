@@ -1,0 +1,168 @@
+namespace rugir.coupled
+
+// File parsing, waveguide allocation and host labels all finish before
+// playback. Only the current and outgoing engines run during a switch.
+const FADE_FRAMES:u64=7*LIVE_FRAMES
+struct Selector {
+    engines:Vec<Engine>, motors:Vec<LiveEngine>, slots:Vec<u64>,
+    active:u64, previous:u64, fade:u64, tail:Vec<f64>
+}
+
+fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
+    if text.len()>1048576 || !strict_engine(text)? {return .None}
+    let e=std.json.decode<Engine>(text)?
+    if validate_engine(e,0.02)!="" {return .None}
+    .Some(move e)
+}
+
+fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
+    let files:Vec<str>=["i4","v6","v8","v10","v12"]
+    let engines:Vec<Engine>=[]
+    let motors:Vec<LiveEngine>=[]
+    let slots:Vec<u64>=[]
+    let initial:u64=0
+    let found=false
+    for i in 0..6 {
+        if i==5 && found {break}
+        let name=if i<5 {files[i]} else {"custom"}
+        let raw=if i==5 {text} else {std.sys.Fs.read_text("examples/v2/$name.json") ?? ""}
+        // A direct v10.json launch keeps the standard chassis. The LFA
+        // button always selects its own gearing, even for identical JSON.
+        let lfa=if i==5 {options.lfa} else {i==3}
+        let chosen=i==5 || (raw==text && lfa==options.lfa)
+        let .Some(e)=(parse_live(raw) ?? .None) else {
+            if chosen {
+                std.sys.Stdio.eprintln("live requires a valid v2 engine JSON file")
+                return .None
+            }
+            std.sys.Stdio.eprintln("Skipping unavailable live engine: $name")
+            continue
+        }
+        if chosen {
+            if options.crossover && e.exhaust_banks.len()!=2 {
+                std.sys.Stdio.eprintln("--crossover requires two exhaust banks")
+                return .None
+            }
+            found=true
+            initial=engines.len()
+        }
+        let motor=start_live(e,lfa)
+        motor.crossover=options.crossover && e.exhaust_banks.len()==2
+        motors.push(move motor)
+        engines.push(move e)
+        slots.push(i+1)
+    }
+    .Some(Selector {engines:move engines,motors:move motors,slots:move slots,
+        active:initial,previous:initial,fade:FADE_FRAMES,tail:Vec.filled(LIVE_FRAMES*2,0.0)})
+}
+
+fn switch_to(mut s:Selector, next:u64) {
+    if next==s.active || next>=s.engines.len() || s.fade<FADE_FRAMES {return}
+    let old=s.motors[s.active].road
+    let shaft=s.motors[s.active].shaft
+    let limit=s.engines[next].redline_rpm
+    let d=parked(s.motors[next].road.lfa)
+    d.velocity=old.velocity
+    d.gear=old.gear
+    d.load=old.load
+    let rpm=std.num.min(shaft.rpm,limit)
+    if d.gear>0 {
+        let sync=d.velocity*30.0/(PI*d.radius)
+        while d.gear<6 && sync*ratio(d.gear,d.lfa)>limit {d.gear+=1}
+        let target=sync*ratio(d.gear,d.lfa)
+        if target>limit {d.gear=0; d.load=0.0}
+        else if target>1200.0 {rpm=target}
+    }
+    s.motors[next].road=d
+    s.motors[next].shaft=Rev {rpm:rpm,plate:shaft.plate,cut:false,angle:shaft.angle}
+    s.motors[next].manifold=s.motors[s.active].manifold
+    s.previous=s.active
+    s.active=next
+    s.fade=0
+}
+
+fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
+    // The host keeps the latest choice latched, so rapid clicks settle on
+    // the last selection once the current transition has completed.
+    switch_to(mut s,(input/100).to_u64())
+    let a=s.active
+    let pedal=controls(mut s.motors[a].road,input%100,s.engines[a].redline_rpm)
+    live_block(s.engines[a],mut s.motors[a],pedal,mut pcm)
+    if s.fade<FADE_FRAMES {
+        let p=s.previous
+        live_block(s.engines[p],mut s.motors[p],pedal,mut s.tail)
+        for i in 0..LIVE_FRAMES {
+            let x=(s.fade+1).to_f64()/FADE_FRAMES.to_f64()
+            let mix=x*x*(3.0-2.0*x)
+            for ch in 0..2 {
+                let j=2*i+ch
+                pcm[j]=s.tail[j]+mix*(pcm[j]-s.tail[j])
+            }
+            s.fade+=1
+        }
+    }
+}
+
+pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,LiveHost} {
+    let .Some(s)=load_selector(text,options) else {return 2}
+    for i in 0..s.engines.len() {
+        LiveHost.add(s.slots[i],std.bytes.of_str(s.engines[i].name),s.engines[i].redline_rpm)
+    }
+    let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+    let status=LiveHost.open(s.active)
+    if status!=0 {
+        std.sys.Stdio.eprintln("Live mode needs Windows and a 48 kHz stereo playback device (host error $status)")
+        return 3
+    }
+    defer LiveHost.close()
+    loop {
+        let input=LiveHost.input()
+        if input<0 {return 0}
+        selected_block(mut s,input,mut pcm)
+        let d=s.motors[s.active].road
+        let r=s.motors[s.active].shaft
+        let state:i32=if d.blocked>0.0 {3} else if d.braking {2} else if d.shift>0.0 {1} else {0}
+        if LiveHost.write(pcm.view_of(),r.rpm,r.plate,r.cut,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
+            std.sys.Stdio.eprintln("Live audio playback failed")
+            return 3
+        }
+    }
+}
+
+test "live selector keeps road speed, protects redline and crossfades under power" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/v12.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
+        assert s.engines.len()==5 && s.active==4
+        assert !s.motors[0].crossover && s.motors[3].road.lfa && s.motors[4].crossover
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        s.motors[4].road.velocity=24.0
+        s.motors[4].road.gear=1
+        s.motors[4].shaft.rpm=7750.0
+        for i in 0..10 {selected_block(mut s,402,mut pcm)}
+        let speed=s.motors[4].road.velocity
+        switch_to(mut s,3)
+        assert s.active==3 && s.motors[3].road.gear==2
+        assert s.motors[3].road.velocity==speed && s.motors[3].shaft.rpm<9000.0
+        // Request the next engine before the current fade completes.
+        selected_block(mut s,202,mut pcm)
+        assert s.active==3
+        for i in 0..6 {selected_block(mut s,202,mut pcm)}
+        let choices:Vec<i32>=[2,1,0,4]
+        for i in 0..choices.len() {
+            let target=choices[i]
+            for j in 0..7 {
+                selected_block(mut s,target*100+2,mut pcm)
+                let energy=0.0
+                for k in 0..pcm.len() {
+                    assert bounded(pcm[k],-1.0,1.0)
+                    energy+=pcm[k]*pcm[k]
+                }
+                assert energy>0.0001
+            }
+            assert s.fade==FADE_FRAMES
+            assert s.active==target.to_u64()
+            assert s.motors[s.active].road.gear==2
+        }
+    }
+}

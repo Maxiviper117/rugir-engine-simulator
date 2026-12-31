@@ -1,0 +1,173 @@
+namespace rugir.coupled
+
+// One producer on the main thread. The host copies a 10 ms interleaved
+// block before returning and paces the producer against the playback clock.
+pub extern service LiveHost {
+    fn add(slot:u64,name:[u8],redline:f64) = "rugir_live_add"
+    fn open(initial:u64) -> i32 = "rugir_live_open"
+    fn input() -> i32 = "rugir_live_input"
+    fn write(pcm:[f64],rpm:f64,plate:f64,cut:bool,gear:u64,kmh:f64,load:f64,status:i32,active:u64) -> i32 = "rugir_live_write"
+    fn close() = "rugir_live_close"
+}
+
+const LIVE_RATE:f64=48000.0
+const LIVE_FRAMES:u64=480
+
+@derive(Copy)
+struct Rev {
+    rpm:f64, plate:f64, cut:bool, angle:f64
+}
+
+fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,angle:0.0} }
+
+struct LiveEngine {
+    road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
+    charge:Vec<f64>, width:Vec<f64>, swept:f64, rng:Vec<u64>,
+    travel:Vec<Tube>, banks:Vec<LiveBank>, crossover:bool, balance:f64, manifold:f64,
+    modes:Vec<HeaderResonance>, forces:Vec<f64>, times:Vec<f64>, budgets:Vec<f64>, weights:Vec<f64>,
+    intake:f64, dc:f64, plenum:HeaderResonance, secondary:HeaderResonance
+}
+
+fn start_live(e:Engine,lfa:bool) -> LiveEngine {
+    let n=e.cylinders.len()
+    let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*n.to_f64()
+    let banks:Vec<LiveBank>=[]
+    for i in 0..e.exhaust_banks.len() {
+        banks.push(create_bank(e.exhaust_banks[i],snd(e.intake.air_temp_k,0.0)))
+    }
+    let rng:Vec<u64>=[]
+    let travel:Vec<Tube>=[]
+    for i in 0..n {
+        rng.push(2027+7919*i)
+        let c=e.cylinders[i]
+        let b=e.exhaust_banks[c.bank]
+        travel.push(tube(c.primary_length_m+b.length_m,b.diameter_m,b.gas_temp_k,
+            b.attenuation_per_m,LIVE_RATE,e.intake.ambient_pa))
+    }
+    LiveEngine {road:parked(lfa),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:idle(),pipes:create_acoustics(e,LIVE_RATE),
+        sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
+        modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
+        times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),
+        width:Vec.filled(n,1.0),charge:Vec.filled(n,0.22),swept:swept,rng:move rng,intake:0.0,dc:0.0,
+        plenum:header_resonance(330.0,1.8,0.055,1.0/LIVE_RATE),
+        secondary:header_resonance(610.0,2.3,0.095,1.0/LIVE_RATE)}
+}
+
+fn live_noise(mut seed:u64) -> f64 {
+    seed=(seed*48271)%2147483647
+    seed.to_f64()/1073741823.5-1.0
+}
+
+fn soft_limit(x:f64) -> f64 { x/std.f64.sqrt(1.0+x*x) }
+
+fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
+    let n=e.cylinders.len()
+    for frame in 0..LIVE_FRAMES {
+        advance_drive(mut motor.shaft,mut motor.road,e,pedal,motor.swept)
+        let r=motor.shaft
+        let delta=r.rpm*6.0/LIVE_RATE
+        // Plenum filling trails the plate. A snap opening adds a short
+        // attack, and residual charge decays over several firings on lift.
+        motor.manifold+=0.00038*(r.plate-motor.manifold)
+        let attack=std.num.max(0.0,r.plate-motor.manifold)
+        let load=motor.road.load
+        let power=if r.cut {0.025} else {0.22+0.78*motor.manifold+1.25*attack+0.22*load}
+        let breath=0.0
+        let idle_weight=clamp((1700.0-r.rpm)/750.0,0.0,1.0)
+        let overrun=(1.0-r.plate)*clamp((r.rpm-1500.0)/2000.0,0.0,1.0)
+        for i in 0..n {
+            let c=e.cylinders[i]
+            let age=wrap(r.angle-c.fire_deg-e.exhaust_valve.open_deg)
+            if age<delta {
+                // Latch charge at the start of each pulse, including fuel cuts.
+                let variation=std.num.min(0.9,(3.5+6.0*idle_weight+9.0*overrun)*e.combustion.cycle_variation)
+                motor.charge[i]=power*(1.0+variation*live_noise(mut motor.rng[i]))
+                motor.width[i]=1.0+0.45*variation*live_noise(mut motor.rng[i])
+            }
+            // Smooth blowdown pulse followed by a longer pumping stroke.
+            // End both at valve closure so a wrap cannot introduce a step.
+            let t=clamp(age/e.exhaust_valve.duration_deg,0.0,1.0)
+            let valve=4.0*t*(1.0-t)
+            let tail=std.num.max(0.0,1.0-t*motor.width[i])
+            let fast=tail*tail*tail*tail
+            let pulse=valve*(0.14+(7.5+1.2*load)*fast*fast*fast)
+            let jet=e.exhaust_banks[c.bank].jet_noise_gain*live_noise(mut motor.rng[i])
+            let flow=motor.charge[i]*pulse*(1.0+(0.7+0.9*attack+0.32*load)*jet)
+            drive_primary(mut motor,i,c.bank,flow,valve)
+            breath+=pulse
+        }
+        let stereo=live_exhaust(e,mut motor)
+        // A common intake component reinforces the full firing frequency.
+        motor.intake+=0.18*(breath-motor.intake)
+        motor.dc+=0.005*(motor.intake-motor.dc)
+        // Reuse valve-seat contact and modal radiation without cylinder pressure forces.
+        let tick=structural_audio(e,mut motor.modes,motor.forces,mut motor.times,mut motor.budgets,
+            r.angle-delta,delta,1.0/LIVE_RATE,motor.weights)
+        // Valve impacts rise steeply with RPM. Keep their 4.6 kHz mode behind the exhaust.
+        let air=(motor.intake-motor.dc)*(0.015+0.025*r.plate+0.055*load)
+        if motor.road.lfa {
+            // The secondary intake opens near 3000 rpm. Excite both
+            // resonances from cylinder pulses, with a smooth transition.
+            let opening=clamp((r.rpm-2850.0)/300.0,0.0,1.0)
+            let pulse=motor.intake-motor.dc
+            let primary=header_step(mut motor.plenum,pulse)
+            let secondary=header_step(mut motor.secondary,pulse)
+            air+=(primary+opening*secondary)*(0.14+0.86*motor.manifold)
+        }
+        let common=air+0.00010*tick
+        pcm[frame*2]=soft_limit(stereo.0+common)
+        pcm[frame*2+1]=soft_limit(stereo.1+common)
+    }
+}
+
+@derive(Copy)
+pub struct LiveOptions {crossover:bool,lfa:bool}
+
+test "live V12 idles, reaches the limiter, resumes firing and coasts down" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/v12.json")?
+        let e=std.json.decode<Engine>(text)?
+        let motor=start_live(e,false)
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        let cuts:u64=0
+        let peak=0.0
+        let stereo=0.0
+        let energy=0.0
+        let difference_energy=0.0
+        let previous=0.0
+        for block in 0..480 {
+            let before=motor.shaft.cut
+            let pedal=if block>=20 && block<130 {1.0} else {0.0}
+            live_block(e,mut motor,pedal,mut pcm)
+            if block==19 {assert motor.shaft.rpm==950.0 && motor.banks[0].bypass==0.0}
+            if block==99 {assert motor.banks[0].bypass>0.99 && motor.banks[1].bypass>0.99}
+            if block==479 {assert motor.banks[0].bypass<0.001 && motor.banks[1].bypass<0.001}
+            if block==50 {assert motor.shaft.rpm>3000.0}
+            if !before && motor.shaft.cut {cuts+=1}
+            assert motor.shaft.rpm<=e.redline_rpm+1.0
+            for i in 0..LIVE_FRAMES {
+                let l=pcm[2*i]
+                let r=pcm[2*i+1]
+                assert bounded(l,-1.0,1.0) && bounded(r,-1.0,1.0)
+                peak=std.num.max(peak,std.f64.abs(l))
+                let mono=(l+r)*0.5
+                energy+=mono*mono
+                difference_energy+=(mono-previous)*(mono-previous)
+                previous=mono
+                stereo+=std.f64.abs(l-r)
+            }
+            if block==19 || block==49 || block==99 || block==179 || block==479 {
+                assert energy>0.1 && peak>0.02
+                // First differences emphasize treble. A dominant valve whine
+                // can pass peak and clipping checks while masking the firing tones.
+                assert difference_energy<0.12*energy
+                difference_energy=0.0
+                energy=0.0
+                peak=0.0
+            }
+        }
+        assert cuts>=2 && !motor.shaft.cut
+        assert motor.shaft.rpm<1000.0
+        assert stereo>1.0
+    }
+}
