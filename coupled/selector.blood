@@ -84,10 +84,16 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].cabin.mix=s.motors[s.active].cabin.mix
     s.motors[next].master=clean_master()
     s.motors[next].stage.valid=0
-    s.motors[next].stage.distance=s.motors[s.active].stage.distance
+    // The distant listener can still be hearing the previous engine for
+    // over a second. Carry over the delay line, but reset tunnel feedback.
+    s.motors[next].stage.oval=s.motors[s.active].stage.oval
+    s.motors[next].stage.cursor=s.motors[s.active].stage.cursor
+    for i in 0..HISTORY {
+        s.motors[next].stage.history[i]=s.motors[s.active].stage.history[i]
+    }
     s.motors[next].stage.bore.travel=s.motors[s.active].stage.bore.travel
     s.motors[next].stage.room=s.motors[s.active].stage.room
-    s.motors[next].stage.pass=0.0
+    s.motors[next].stage.pass=s.motors[s.active].stage.pass
     s.motors[next].line=quiet_driveline()
     s.motors[next].whine=quiet_gears()
     s.motors[next].road=d
@@ -156,6 +162,12 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
         let input=LiveHost.input()
         if input<0 {return 0}
         selected_block(mut s,input,mut pcm)
+        if s.motors[s.active].stage.room==3 {
+            let oval=s.motors[s.active].stage.oval
+            let pos=oval_position(oval.metres)
+            LiveHost.oval(0.5+pos.0/(STRAIGHT_M+2.0*RADIUS_M),
+                1.0-(pos.1-OFFSET_M)/(2.0*RADIUS_M),oval.lap)
+        }
         let d=s.motors[s.active].road
         let r=s.motors[s.active].shaft
         let state:i32=if d.blocked>0.0 {3} else if d.clutch==.Open {4}

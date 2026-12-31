@@ -71,6 +71,39 @@ static void fill(HDC dc, int x, int y, int w, int h, COLORREF color) {
     FillRect(dc, &rect, (HBRUSH)GetStockObject(DC_BRUSH));
 }
 
+// Normalized track position comes from the same geometry as the audio.
+static volatile LONG car_x,car_y,current_lap;
+enum { OVAL_X=305, OVAL_Y=120, OVAL_W=182, OVAL_H=54 };
+
+void rugir_live_oval(double x,double y,uint64_t lap) {
+    InterlockedExchange(&car_x,(LONG)(x*OVAL_W+0.5));
+    InterlockedExchange(&car_y,(LONG)(y*OVAL_H+0.5));
+    InterlockedExchange(&current_lap,(LONG)lap);
+}
+
+static void draw_oval(HDC dc) {
+    LONG lap=read_state(&current_lap);
+    if (read_state(&room)!=3 || !lap) return;
+    int x=OVAL_X+read_state(&car_x), y=OVAL_Y+read_state(&car_y);
+    int right=OVAL_X+OVAL_W, bottom=OVAL_Y+OVAL_H;
+    HGDIOBJ pen=SelectObject(dc,GetStockObject(NULL_PEN));
+    HGDIOBJ brush=SelectObject(dc,GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc,RGB(86,98,108));
+    RoundRect(dc,OVAL_X-3,OVAL_Y-3,right+3,bottom+3,OVAL_H+6,OVAL_H+6);
+    SetDCBrushColor(dc,RGB(17,21,25));
+    RoundRect(dc,OVAL_X+3,OVAL_Y+3,right-3,bottom-3,OVAL_H-6,OVAL_H-6);
+    fill(dc,OVAL_X+OVAL_W/2-2,bottom-6,4,13,RGB(80,209,183));
+    SetDCBrushColor(dc,orange);
+    Ellipse(dc,x-6,y-6,x+6,y+6);
+    SelectObject(dc,brush);
+    SelectObject(dc,pen);
+    wchar_t caption[48];
+    swprintf(caption,48,L"LAP %ld   /   2 KM",lap);
+    RECT bounds={OVAL_X,OVAL_Y,right,bottom};
+    SetTextColor(dc,white);
+    DrawTextW(dc,caption,-1,&bounds,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+}
+
 static void label(HDC dc, int x, int y, HFONT font, COLORREF color, const wchar_t *s) {
     SelectObject(dc, font);
     SetTextColor(dc, color);
@@ -108,6 +141,7 @@ static void draw(HDC dest) {
         swprintf(text,64,engine_count>=7 ? L"%lc %ls" : L"%lc  %ls",shortcut(slot),caption);
         DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
+    draw_oval(dc);
     SetViewportOrgEx(dc,0,52,NULL);
     int speed = read_state(&rpm), pedal = read_state(&throttle);
     swprintf(text,64,L"%d",speed);
@@ -367,6 +401,7 @@ int32_t rugir_live_open(uint64_t initial) {
     (void)initial;
     return -1;
 }
+void rugir_live_oval(double x,double y,uint64_t lap) { (void)x; (void)y; (void)lap; }
 void rugir_live_close(void) {}
 int32_t rugir_live_input(void) { return -1; }
 int32_t rugir_live_write(const double *pcm, size_t count, double speed, double plate, bool cut,

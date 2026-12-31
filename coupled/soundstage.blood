@@ -3,12 +3,13 @@ namespace rugir.coupled
 // Dry stereo pairs for exhaust, induction, structure, transmission,
 // differential and road, followed by the environment return.
 const LIVE_STEMS:u64=7
-const HISTORY:u64=32768
+// Covers the longest oval propagation path (under 456 m at 343 m/s).
+const HISTORY:u64=65536
 struct Stage {
     gain:Vec<f64>, target:Vec<f64>, stems:Vec<f64>,
     position:i32, room:i32, bay:f64, tail:f64, tunnel:f64, garage:f64, pass:f64,
     bore:Tunnel, garage_l:Vec<f64>, garage_r:Vec<f64>,
-    history:Vec<f64>, cursor:u64, valid:u64, distance:f64, wind:f64, seed:u64
+    history:Vec<f64>, cursor:u64, valid:u64, oval:Oval, wind:f64, seed:u64
 }
 
 fn open_air() -> Stage {
@@ -17,11 +18,10 @@ fn open_air() -> Stage {
         position:0,room:0,bay:0.0,tail:0.0,tunnel:0.0,garage:0.0,pass:0.0,
         bore:new_tunnel(),
         garage_l:Vec.filled(653,0.0),garage_r:Vec.filled(941,0.0),
-        history:Vec.filled(HISTORY,0.0),cursor:0,valid:0,distance: -48.0,wind:0.0,seed:8323}
+        history:Vec.filled(HISTORY,0.0),cursor:0,valid:0,oval:starting_grid(),wind:0.0,seed:8323}
 }
 
 fn set_scene(mut s:Stage,position:i32,room:i32) {
-    if room==3 && s.room!=3 {s.distance= -48.0}
     s.position=position
     s.room=room
 }
@@ -38,31 +38,18 @@ fn echo_path(mut path:Vec<f64>,at:u64,valid:u64,x:f64,feedback:f64) -> f64 {
     echo
 }
 
-fn pass_by(s:Stage) -> (f64,f64) {
-    // Fixed roadside listener, five metres off axis. The moving delay
-    // changes pitch continuously on approach and departure.
-    let range=std.f64.sqrt(25.0+s.distance*s.distance)
-    let delay=range*LIVE_RATE/343.0
-    let whole=std.f64.floor(delay)
-    if s.valid<=whole.to_u64()+1 {return (0.0,0.0)}
-    let k=(s.cursor+HISTORY-whole.to_u64())%HISTORY
-    let signal=s.history[k]+(delay-whole)*(s.history[(k+HISTORY-1)%HISTORY]-s.history[k])
-    let x=signal*5.0/range
-    let pan=0.72*s.distance/range
-    (x*(1.0-pan),x*(1.0+pan))
-}
-
 fn spatial(mut s:Stage,dry:(f64,f64),speed:f64,at:u64) -> (f64,f64) {
     let mono=(dry.0+dry.1)*0.5
     s.history[s.cursor%HISTORY]=mono
     s.tunnel=approach(s.tunnel,s.room==1)
     s.garage=approach(s.garage,s.room==2)
-    s.pass=approach(s.pass,s.room==3 && s.valid>7000)
+    s.pass=approach(s.pass,s.room==3 && s.oval.filled>7000)
     let reflected=tunnel_sound(mut s.bore,s.history,s.cursor,s.valid,dry,speed)
     let gl=echo_path(mut s.garage_l,s.cursor,s.valid,dry.1,0.56)
     let gr=echo_path(mut s.garage_r,s.cursor,s.valid,dry.0,0.53)
-    let side=pass_by(s)
-    if s.room==3 {s.distance=std.num.min(180.0,s.distance+speed/LIVE_RATE)}
+    let side:(f64,f64)=if s.room==3 || s.pass>0.000001 {trackside(s)} else {(0.0,0.0)}
+    if s.room==3 {advance_oval(mut s.oval,speed/LIVE_RATE)}
+    if s.oval.filled<HISTORY {s.oval.filled+=1}
     s.cursor+=1
     s.valid+=1
     let l=s.tunnel*reflected.0+s.garage*0.41*gl+s.pass*side.0
@@ -136,14 +123,4 @@ test "tunnel reflections arrive separately and diffuse into a fading tail" {
         let y=spatial(mut s,(0.0,0.0),20.0,0)
         assert y.0==0.0 && y.1==0.0
     }
-}
-
-test "trackside pass moves left to right" {
-    let s=open_air()
-    set_scene(mut s,0,3)
-    for i in 0..10000 {let _sample=spatial(mut s,(0.5,0.5),25.0,0)}
-    let left=pass_by(s)
-    s.distance=42.0
-    let right=pass_by(s)
-    assert left.0>left.1 && right.1>right.0
 }
