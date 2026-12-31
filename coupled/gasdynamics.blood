@@ -1,0 +1,208 @@
+namespace rugir.coupled
+
+// Conserved mass, axial momentum and total energy densities in 1D.
+@derive(Copy)
+struct Gas {prod:f64,rho:f64,mom:f64,energy:f64}
+@derive(Copy)
+struct Prim {y:f64,rho:f64,u:f64,p:f64,c:f64,energy:f64}
+fn mixgas(r:f64,u:f64,p:f64,y:f64)->Gas {Gas {prod:r*y,rho:r,mom:r*u,energy:r*(utherm(p/(r*rg(y)),y)+0.5*u*u)}}
+fn gas_of(r:f64,u:f64,p:f64)->Gas {mixgas(r,u,p,0.0)}
+fn primitive(g:Gas)->Prim {
+ let y=g.prod/g.rho
+ let u=g.mom/g.rho
+ let t=invert(g.energy/g.rho-0.5*u*u,y,false)
+ Prim {y:y,rho:g.rho,u:u,p:g.rho*rg(y)*t,c:snd(t,y),energy:g.energy}
+}
+fn reservoir(p:f64,t:f64)->Gas {gas_of(p/(rg(0.0)*t),0.0,p)}
+fn flux(p:Prim)->Gas {Gas {prod:p.rho*p.u*p.y,rho:p.rho*p.u,mom:p.rho*p.u*p.u+p.p,energy:(p.energy+p.p)*p.u}}
+fn star(p:Prim,s:f64,contact:f64)->Gas {
+    let r=p.rho*(s-p.u)/(s-contact)
+    Gas {prod:r*p.y,rho:r,mom:r*contact,energy:r*(p.energy/p.rho+(contact-p.u)*(contact+p.p/(p.rho*(s-p.u))))}
+}
+fn star_flux(p:Prim,s:f64,contact:f64)->Gas {
+    let f=flux(p)
+    let z=star(p,s,contact)
+    Gas {prod:f.prod+s*(z.prod-p.rho*p.y),rho:f.rho+s*(z.rho-p.rho),mom:f.mom+s*(z.mom-p.rho*p.u),energy:f.energy+s*(z.energy-p.energy)}
+}
+fn hllc(l:Prim,r:Prim)->Gas {
+    let sl=std.num.min(l.u-l.c,r.u-r.c)
+    let sr=std.num.max(l.u+l.c,r.u+r.c)
+    if sl>=0.0 {return flux(l)}
+    if sr<=0.0 {return flux(r)}
+    let a=l.rho*(sl-l.u)
+    let b=r.rho*(sr-r.u)
+    let sm=(r.p-l.p+a*l.u-b*r.u)/(a-b)
+    if sm>=0.0 {star_flux(l,sl,sm)} else {star_flux(r,sr,sm)}
+}
+fn gas_next(g:Gas,left:Gas,right:Gas,dt_dx:f64,drag:f64)->Gas {
+    Gas {prod:g.prod+(left.prod-right.prod)*dt_dx,rho:g.rho+(left.rho-right.rho)*dt_dx,mom:(g.mom+(left.mom-right.mom)*dt_dx)*drag,energy:g.energy+(left.energy-right.energy)*dt_dx}
+}
+fn gas_valid(g:Gas)->bool {
+    if !bounded(g.rho,0.0001,300.0) || !std.f64.is_finite(g.mom) || !std.f64.is_finite(g.energy) {return false}
+    let p=primitive(g)
+    bounded(p.p,100.0,40000000.0) && bounded(p.y,-0.00001,1.00001) && bounded(p.p/(rg(p.y)*p.rho),100.0,4200.0)
+}
+
+@derive(Copy)
+struct GasTube {lo:u64,hi:u64,bulge:f64,start:u64,cells:u64,dx:f64,cross:f64,end_cross:f64,drag:f64,physical_wall:bool,wall_temp:f64,roughness:f64,heat_scale:f64}
+@derive(Copy)
+struct GasSource {y:f64,momflux:f64,mass_flow:f64,enthalpy:f64}
+// Exactly integrated damped oscillator under a constant forcing per sample.
+// x is pressure-equivalent displacement; velocity/omega rejects DC.
+@derive(Copy)
+struct HeaderResonance {x:f64,v:f64,omega:f64,decay:f64,alpha:f64,cs:f64,sn:f64,wd:f64,gain:f64}
+fn header_resonance(f:f64,q:f64,gain:f64,dt:f64)->HeaderResonance {
+    let w=2.0*PI*f
+    let a=w/(2.0*q)
+    let d=std.f64.sqrt(w*w-a*a)
+    HeaderResonance {x:0.0,v:0.0,omega:w,decay:std.f64.exp(-a*dt),alpha:a,cs:std.f64.cos(d*dt),sn:std.f64.sin(d*dt),wd:d,gain:gain}
+}
+fn header_step(mut mode:HeaderResonance,p:f64)->f64 {
+    let y=mode.x-p
+    let v=mode.v
+    mode.x=p+mode.decay*(y*mode.cs+(v+mode.alpha*y)/mode.wd*mode.sn)
+    mode.v=mode.decay*(v*mode.cs-(mode.alpha*v+mode.omega*mode.omega*y)/mode.wd*mode.sn)
+    mode.v/mode.omega*mode.gain
+}
+struct GasNetwork {
+    cells:Vec<Gas>,tubes:Vec<GasTube>,collector:Vec<Gas>,mass_flux:Vec<f64>,energy_flux:Vec<f64>,
+    muffled:Vec<f64>,noise_lp:Vec<f64>,rng:u64,
+    header_modes:Vec<HeaderResonance>,header_pressure:Vec<f64>,header_count:Vec<u64>,header_prev:Vec<f64>,header_transient:Vec<f64>,
+    stage:Vec<Gas>,stage_prim:Vec<Prim>,old_cells:Vec<Gas>,old_collectors:Vec<Gas>,outflow:Vec<f64>,outlet_pressure:Vec<f64>,second:Vec<f64>,farfield:Vec<f64>,outlet_memory:Vec<f64>,outlet_mean_velocity:Vec<f64>,outvolume:Vec<f64>,jet_lo:Vec<f64>,jet_hi:Vec<f64>,wall_energy_stage:f64,wall_energy_total:f64,max_energy_error:f64,
+    max_cfl:f64, max_mass_error:f64, max_pipe_pressure:f64
+}
+
+fn add_gas_tube(mut cells:Vec<Gas>,mut tubes:Vec<GasTube>,length:f64,diameter:f64,end_diameter:f64,ambient:f64,temp:f64,loss:f64,dx:f64,dt:f64,wall:Exhaust) {
+    let count=std.num.max(2,std.f64.ceil(length/dx).to_u64())
+    let start=cells.len()
+    let cross=area(diameter)
+    let drag=std.f64.exp(-loss*snd(temp,1.0)*dt)
+    for i in 0..count {cells.push(reservoir(ambient,temp))}
+    tubes.push(GasTube {lo:0,hi:0,bulge:0.0,start:start,cells:count,dx:length/count.to_f64(),cross:cross,end_cross:area(end_diameter),drag:drag,physical_wall:wall.pipe_wall_model=="physical",wall_temp:wall.pipe_wall_temp_k,roughness:wall.pipe_roughness_m,heat_scale:wall.pipe_heat_scale})
+}
+fn create_gas_network(e:Engine,s:Scenario,dt:f64)->GasNetwork {
+    let cells:Vec<Gas>=[]
+    let tubes:Vec<GasTube>=[]
+    let collector:Vec<Gas>=[]
+    let m=e.exhaust_banks.len()
+    for i in 0..e.cylinders.len() {
+        let c=e.cylinders[i]
+        let b=e.exhaust_banks[c.bank]
+        add_gas_tube(mut cells,mut tubes,c.primary_length_m,c.primary_diameter_m,c.primary_end_diameter_m,e.intake.ambient_pa,b.gas_temp_k,b.attenuation_per_m,s.cell_size_m,dt,b)
+    }
+    for i in 0..m {
+        let b=e.exhaust_banks[i]
+        add_gas_tube(mut cells,mut tubes,b.length_m,b.diameter_m,b.outlet_diameter_m,e.intake.ambient_pa,b.gas_temp_k,b.attenuation_per_m,s.cell_size_m,dt,b)
+        let j=e.cylinders.len()+i
+        let t=tubes[j]
+        if b.chamber_id>b.diameter_m {
+            t.lo=std.f64.floor(0.5+b.start_m/t.dx).to_u64()
+            t.hi=std.f64.floor(0.5+(b.start_m+b.chamber_m)/t.dx).to_u64()
+            t.bulge=area(b.chamber_id)
+            tubes[j]=t
+        }
+        collector.push(reservoir(e.intake.ambient_pa,b.gas_temp_k))
+    }
+    let modes:Vec<HeaderResonance>=[]
+    let count:Vec<u64>=Vec.filled(m,0)
+    for i in 0..m {
+        let b=e.exhaust_banks[i]
+        for j in 0..b.header_modes.len() {
+            let mode=b.header_modes[j]
+            modes.push(header_resonance(mode.frequency_hz,mode.q,mode.gain,dt))
+        }
+    }
+    for i in 0..e.cylinders.len() {count[e.cylinders[i].bank]+=1}
+    let scratch=Vec.filled(cells.len(),reservoir(e.intake.ambient_pa,300.0))
+    let saved=Vec.filled(cells.len(),reservoir(e.intake.ambient_pa,300.0))
+    GasNetwork {stage_prim:Vec.filled(cells.len(),primitive(reservoir(e.intake.ambient_pa,300.0))),stage:move scratch,old_cells:move saved,old_collectors:Vec.filled(m,reservoir(e.intake.ambient_pa,300.0)),outflow:Vec.filled(m,0.0),outlet_pressure:Vec.filled(m,0.0),second:Vec.filled(m,0.0),farfield:Vec.filled(m,0.0),outlet_memory:Vec.filled(m,0.0),outlet_mean_velocity:Vec.filled(m,0.0),outvolume:Vec.filled(m,0.0),jet_lo:Vec.filled(m,0.0),jet_hi:Vec.filled(m,0.0),wall_energy_stage:0.0,wall_energy_total:0.0,max_energy_error:0.0,header_modes:move modes,header_pressure:Vec.filled(m,0.0),header_count:move count,header_prev:Vec.filled(m,0.0),header_transient:Vec.filled(m,0.0),cells:move cells,tubes:move tubes,collector:move collector,mass_flux:Vec.filled(m,0.0),energy_flux:Vec.filled(m,0.0),
+        muffled:Vec.filled(m,0.0),noise_lp:Vec.filled(m,0.0),rng:s.seed+1,max_cfl:0.0,max_mass_error:0.0,max_pipe_pressure:0.0}
+}
+
+// Monotonized-central reconstruction: preserve smooth wave harmonics,
+// limit slopes over a pressure/density discontinuity. Time integration
+// remains explicit first-order at a conservative acoustic CFL.
+fn mc(a:f64,b:f64,c:f64)->f64 {
+    let l=b-a
+    let r=c-b
+    if l*r<=0.0 {0.0} else {
+        let sign=if l>0.0 {1.0} else {-1.0}
+        sign*std.num.min(2.0*std.num.min(std.f64.abs(l),std.f64.abs(r)),0.5*std.f64.abs(c-a))
+    }
+}
+fn face(a:Prim,b:Prim,c:Prim,side:f64)->Prim {
+    let r=b.rho+side*mc(a.rho,b.rho,c.rho)
+    let u=b.u+side*mc(a.u,b.u,c.u)
+    let p=b.p+side*mc(a.p,b.p,c.p)
+    if r<=0.0 || p<=0.0 {return b}
+    primitive(mixgas(r,u,p,b.y))
+}
+
+// Conservative cell update; left and right flux shared by adjacent cells.
+// This is a first-order finite-volume HLLC solver; no linear acoustic delay.
+fn gas_port(net:GasNetwork,id:u64)->Prim {primitive(net.cells[net.tubes[id].start])}
+test "HLLC equal states return physical flux" {
+    let g=gas_of(1.1,100.0,100000.0)
+    let p=primitive(g)
+    let f=hllc(p,p)
+    let match_flux=flux(p)
+    assert std.f64.abs(f.rho-match_flux.rho)<1e-8
+    assert std.f64.abs(f.mom-match_flux.mom)<1e-8
+    assert std.f64.abs(f.energy-match_flux.energy)<1e-5
+}
+
+test "HLLC stationary contact preserves zero mass flux" {
+    // Isolate HLLC from the finite tolerance of the energy inversion.
+    let a=primitive(gas_of(1.1,0.0,100000.0))
+    let b=primitive(gas_of(0.55,0.0,100000.0))
+    assert std.f64.abs(a.p-b.p)<1e-7
+    a.p=100000.0
+    b.p=100000.0
+    let f=hllc(a,b)
+    assert std.f64.abs(f.rho)<1e-10
+    assert std.f64.abs(f.energy)<1e-8
+    assert std.f64.abs(f.mom-100000.0)<1e-8
+}
+
+test "Sod discontinuity flux preserves conservative cell pair" {
+    let l=gas_of(1.0,0.0,100000.0)
+    let r=gas_of(0.125,0.0,10000.0)
+    let left=flux(primitive(l))
+    let right=flux(primitive(r))
+    let middle=hllc(primitive(l),primitive(r))
+    let step=0.0005
+    let ln=gas_next(l,left,middle,step,1.0)
+    let rn=gas_next(r,middle,right,step,1.0)
+    assert gas_valid(ln)
+    assert gas_valid(rn)
+    assert middle.rho>0.0
+    assert std.f64.abs(ln.rho+rn.rho-l.rho-r.rho)<1e-12
+    assert std.f64.abs(ln.energy+rn.energy-l.energy-r.energy)<1e-8
+}
+
+test "MC limiter cannot reconstruct new extrema" {
+    assert mc(1.0,2.0,3.0)==1.0
+    assert mc(1.0,2.0,1.0)==0.0
+    assert mc(3.0,2.0,1.0) == -1.0
+    assert std.f64.abs(mc(1.0,1.1,10.0)-0.2)<1e-12
+}
+
+ test "constant pressure excites then settles structural mode" {
+    let m=header_resonance(1000.0,2.0,0.001,1.0/48000.0)
+    let first=header_step(mut m,1000.0)
+    assert first>0.0
+    for i in 0..4800 {header_step(mut m,1000.0)}
+    assert std.f64.abs(header_step(mut m,1000.0))<1e-8
+}
+fn gas_outlet(p:Prim,ambient:f64)->Gas {
+    if p.u>=p.c {return flux(p)}
+    // Isentropic open-end characteristic. Static pressure couples to the
+    // ambient load; outgoing velocity follows the outgoing invariant.
+    let t=p.p/(p.rho*rg(p.y))
+    let z=isent(t,p.y,rg(p.y)*std.f64.ln(ambient/p.p),false)
+    let u=p.u-jump(t,z,p.y)
+    let q=hllc(p,primitive(mixgas(ambient/(rg(p.y)*z),u,ambient,p.y)))
+    if q.rho>=0.0 {return q}
+    // Reverse influx from stagnant ambient reservoir.
+    Gas {prod:0.0,rho:q.rho,mom:q.mom,energy:q.rho*enthal(300.0,0.0)}
+}

@@ -17,6 +17,23 @@ blood lint
 blood build --release --opt 3 -o rugir
 
 mkdir -p results
+./rugir validate examples/v2/v12.json examples/v2/third.json
+./rugir render-f32 examples/v2/v12.json examples/v2/6500.json results/steady.wav
+./rugir render-f32 examples/v2/v12.json examples/v2/neutral.json results/neutral.wav
+./rugir render-f32 examples/v2/v12.json examples/v2/third.json results/third.wav
+./rugir render-f32 examples/v2/i4.json examples/v2/baseline-rev.json results/i4-v2.wav
+./rugir render-f32 examples/v2/v8.json examples/v2/baseline-rev.json results/v8-v2.wav
+```
+
+**Version 2 is the coupled, naturally aspirated baseline.** The 0.24 s steady run is the quickest V12 check. The 2.6 s neutral and 8 s third-gear examples integrate shaft speed from cylinder work. Expect minutes of CPU time for a pull. Use the same scenario files with `i4.json`, `v6.json`, `v8.json` or `v12.json` in `examples/v2`. Choose road and pedal settings suitable for the engine.
+
+Use the [v2 engine](schemas/engine-v2.schema.json) and [v2 scenario](schemas/scenario-v2.schema.json) contracts together. The [coupled model notes](docs/coupled.md) cover migration, control timing, raw metrics and limits. Only the shared intake volume is active. The improved runner transport has an isolated benchmark. The divided-plenum termination failed its reflection check. The high structural tone remains unresolved.
+
+## Legacy v1 replay
+
+The original fixtures and golden checks are preserved. Run these after building above.
+
+```sh
 ./rugir validate examples/engines/inline-four-baseline.json examples/scenarios/baseline-rev.json
 ./rugir render-f32 examples/engines/inline-four-baseline.json examples/scenarios/baseline-rev.json results/i4.wav
 ./rugir render-f32 examples/engines/v8-full.json examples/scenarios/baseline-rev.json results/v8.wav
@@ -41,11 +58,12 @@ The project was developed and tested on Linux. A Windows or macOS build has not 
 | `rugir validate ENGINE.json SCENARIO.json` | Validate inputs without simulating. |
 | `rugir render ENGINE.json SCENARIO.json OUT.wav` | Render PCM16; refuse output that would clip. |
 | `rugir render-f32 ENGINE.json SCENARIO.json OUT.wav` | Render IEEE float32 at fixed gain, preserving values beyond unity. |
+| `rugir intake-bench OUT.csv` | Check isolated first-order and MUSCL-Hancock runner transport. |
 | `rugir wave-bench OUT.csv` | Run the known-wave numerical accuracy benchmark. |
 
 Each render writes a stereo mix, stereo exhaust stem, mono intake and mechanical stems, 100 Hz telemetry CSV, and JSON metrics. Output names are derived from the WAV path (for example `v8.wav.exhaust.wav`). Each file is atomically written; a collection of output files is not a single atomic transaction. Float output is not automatically normalized; reduce monitoring gain before playback.
 
-## Configuration
+## Legacy v1 configuration
 
 The JSON contracts are documented in [engine schema](schemas/engine.schema.json) and [scenario schema](schemas/scenario.schema.json). Every declared property is required and the native parser rejects missing, unknown or duplicate keys. Runtime checks also validate cross-references, mode shapes, geometry and stability limits.
 
@@ -70,7 +88,7 @@ Scenarios define a timeline of RPM, throttle, fuel cut and opposing load; sample
 
 Advanced modes include a causal approximate open-pipe radiation load, Darcy-Weisbach friction and convective heat transfer, volume-flow monopole radiation, flow-dependent Strouhal turbulence and pressure-driven structural modes. The full coupled engine is not uniformly third-order because external cylinder/valve sources are held over outer steps. Fine-resolution modes are intentionally expensive and checked for positivity and CFL stability.
 
-### Exhaust sound baseline
+### Legacy exhaust sound path
 
 RK2 and WENO use a parallel acoustic path. Signed exhaust valve flow drives each primary, with seeded fluctuations that follow estimated valve Mach number and effective opening. Waves scatter at shared junctions and reflect from the valves and pipe ends. The radiated volume-flow derivative rolls off near the outlet aperture limit. An 800 Hz complementary crossover combines low frequencies from the gas solver with high frequencies from this duct path. The fluctuating source affects sound only. Gas mass, energy and crank motion still use the original valve discharge.
 
@@ -85,6 +103,8 @@ blood lint
 blood build --release --opt 3 -o rugir
 python -m pip install -r scripts/requirements.txt
 python scripts/verify.py
+python scripts/check_contact.py
+python scripts/verify_coupled.py --full
 ```
 
 Python is used for integration checks and reproducible analysis only. The simulator itself is native Blood. The [research notes](docs/research.md) document numerical results, reference comparisons and known gaps.
@@ -92,7 +112,7 @@ Python is used for integration checks and reproducible analysis only. The simula
 ## Project status
 
 - **Implemented:** deterministic headless rendering, checked JSON, alternative combustion and fluid solvers, fuel cut, dynamic crank, approximate forced induction, stems/telemetry, geometry-dependent gas and acoustic models.
-- **Next:** calibrated real-engine validation, improved primary-pressure-to-audio radiation and multi-rate/low-dissipation acoustic propagation, temperature-dependent thermodynamic properties, engine-specific modal measurements and performance optimization.
+- **Next:** calibrated real-engine validation, improved primary-pressure-to-audio radiation and multi-rate/low-dissipation acoustic propagation, measured valve and plenum boundaries, engine-specific modal measurements and performance optimization.
 - **Not claimed:** full 3D CFD, real-time high-fidelity execution, accurate engineering predictions, or validated equivalence to a specific vehicle.
 
 ## Acknowledgments

@@ -1,0 +1,190 @@
+namespace rugir.coupled
+
+// At AFR 13.4 the frozen product retains 6.708 MJ/kg of CO potential.
+// Liquid LHV and sensible reference accounting are derived in docs/coupled.md.
+const RICH_FRACTION:f64=0.8475490325687729
+const FUEL_REFERENCE:f64=373822.9304331576
+const PI: f64 = 3.141592653589793
+
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn area(d: f64) -> f64 { PI*d*d*0.25 }
+fn wrap(x: f64) -> f64 { x - 720.0*std.f64.floor(x/720.0) }
+
+fn volume(bore: f64, stroke: f64, rod: f64, clearance: f64, angle: f64) -> f64 {
+    let t = angle*PI/180.0
+    let r = stroke*0.5
+    let sh = r*std.f64.sin(t)
+    clearance + area(bore)*(r*(1.0-std.f64.cos(t))+rod-std.f64.sqrt(rod*rod-sh*sh))
+}
+
+fn valve_area(v: Valve, phase: f64) -> f64 {
+    let x = wrap(phase-v.open_deg)/v.duration_deg
+    if x >= 1.0 { return 0.0 }
+    let sin = std.f64.sin(PI*x)
+    let d = v.diameter_mm*0.001
+    let lift = v.max_lift_mm*0.001*sin*sin
+    std.num.min(PI*d*lift,area(d))*v.count.to_f64()*v.discharge
+}
+
+fn burned(phase: f64, c: Combustion,duration:f64) -> f64 {
+    let x = (phase + c.spark_advance_deg)/duration
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    (1.0-std.f64.exp(-6.9*std.f64.pow(x,c.wiebe_shape+1.0)))/(1.0-std.f64.exp(-6.9))
+}
+
+@derive(Copy)
+struct State {
+    mass: f64,
+    fresh: f64,
+    energy: f64,
+    burn_air: f64,
+    burn_heat: f64,
+    burn_duration: f64,
+    events: u64,
+    limited: u64
+}
+
+fn initial(e: Engine, phase: f64) -> State {
+    let bore=e.bore_mm*0.001
+    let stroke=e.stroke_mm*0.001
+    let v=volume(bore,stroke,e.rod_mm*0.001,area(bore)*stroke/(e.compression_ratio-1.0),phase)
+    let m=e.intake.ambient_pa*v/(rg(0.0)*e.intake.air_temp_k)
+    State {mass:m,fresh:m,energy:m*utherm(e.intake.air_temp_k,0.0),burn_air:0.0,burn_heat:0.0,burn_duration:e.combustion.burn_duration_deg,events:0,limited:0}
+}
+
+struct Step {
+    added:f64,
+    yi:f64,yo:f64,ih:f64,
+    release:f64,wall:f64,
+    state: State,
+    intake_flow: f64,
+    face:Face,pc:f64,tc:f64,ea:f64,
+    exhaust_flow: f64,
+    valve_open: f64,
+    work: f64,
+    pressure:f64,
+    exhaust_enthalpy:f64
+}
+
+fn signed_phase(a: f64) -> f64 { if a > 360.0 { a-720.0 } else { a } }
+
+fn thermodynamic_step(e: Engine, c: Cylinder, st: State, angle: f64, delta_deg: f64, dt: f64, intake_p: f64, ti:f64,yi:f64,yo:f64, exhaust_p: f64, exhaust_temp:f64, vel:f64, fuel_cut: bool, seed:u64) -> Step {
+    let p0=wrap(angle-c.fire_deg)
+    let p1=wrap(p0+delta_deg)
+    let bore=e.bore_mm*0.001
+    let stroke=e.stroke_mm*0.001
+    let clearance=area(bore)*stroke/(e.compression_ratio-1.0)
+    let old_vol=volume(bore,stroke,e.rod_mm*0.001,clearance,p0)
+    let vol=volume(bore,stroke,e.rod_mm*0.001,clearance,p1)
+    let y0=1.0-st.fresh/st.mass
+    let t0=invert(st.energy/st.mass,y0,false)
+    let state=st
+    let before=state.energy
+    state.energy=state.mass*utherm(isent(t0,y0,rg(y0)*std.f64.ln(old_vol/vol),true),y0)
+    let work=before-state.energy
+    let a=signed_phase(p0)
+    let b=signed_phase(p1)
+    let start=-e.combustion.spark_advance_deg
+    if a <= start && b > start {
+        state.burn_air = if fuel_cut {0.0} else {state.fresh}
+        if !fuel_cut {state.events += 1}
+        let random= ((seed+c.id*104729+state.events*65837)*48271)%2147483647
+        let variation=(random.to_f64()/1073741823.5-1.0)*e.combustion.cycle_variation
+        let dilution=clamp(1.0-state.fresh/state.mass,0.0,1.0)
+        let mix_variation=variation*(0.5+0.5*dilution)
+        state.burn_heat=state.burn_air/e.combustion.air_fuel_ratio*e.combustion.fuel_lhv_j_kg*RICH_FRACTION
+        let rpm=delta_deg/(6.0*dt)
+        state.burn_duration=e.combustion.burn_duration_deg*clamp(std.f64.pow(rpm/3000.0,e.combustion.burn_rpm_exponent)*(1.0-mix_variation),0.6,1.65)
+    }
+    let burn=std.num.max(0.0,burned(b,e.combustion,state.burn_duration)-burned(a,e.combustion,state.burn_duration))
+    let added=state.burn_air*burn/e.combustion.air_fuel_ratio
+    state.mass+=added
+    state.energy += state.burn_heat*burn+added*FUEL_REFERENCE
+    state.fresh = std.num.max(0.0,state.fresh-state.burn_air*burn)
+    let y=1.0-state.fresh/state.mass
+    let temp=invert(state.energy/state.mass,y,false)
+    let wall_area=2.0*area(bore)+4.0*vol/bore
+    let wall=e.combustion.wall_h_w_m2k*wall_area*(temp-e.combustion.wall_temp_k)*dt
+    state.energy -= wall
+    let t=invert(state.energy/state.mass,y,false)
+    let pressure=state.mass*rg(y)*t/vol
+    let ia=valve_area(e.intake_valve,p1)
+    let ea=valve_area(e.exhaust_valve,p1)
+    let input=if intake_p>=pressure {nozzle(intake_p,ti,yi,pressure,ia)} else {-nozzle(pressure,t,y,intake_p,ia)}
+    let face=valve_face(pressure,t,y,yo,exhaust_p,exhaust_temp,vel,ea,area(c.primary_diameter_m))
+    let output=face.m
+    let outflow=std.num.max(-input,0.0)+std.num.max(output,0.0)
+    // A positivity guard bounds mass and enthalpy leaving per step. Count
+    // every activation so an unsafe integration resolution can't hide.
+    let ratio=if outflow*dt > state.mass*0.15 {
+        state.limited += 1
+        state.mass*0.15/(outflow*dt)
+    } else {1.0}
+    let i=if input < 0.0 {input*ratio} else {input}
+    let o=if output > 0.0 {output*ratio} else {output}
+    let xi=if i>=0.0 {yi} else {y}
+    let xo=if o>=0.0 {y} else {yo}
+    let ih=i*(if i>=0.0 {enthal(ti,yi)} else {enthal(t,y)})
+    state.fresh+=(i*(1.0-xi)-o*(1.0-xo))*dt
+    state.mass += (i-o)*dt
+    state.energy+=(ih-o*face.h)*dt
+    let yf=1.0-state.fresh/state.mass
+    let final_pressure=state.mass*rg(yf)*invert(state.energy/state.mass,yf,false)/vol
+    let enth=o*face.h
+    Step {added:added,yi:xi,yo:xo,ih:ih,release:state.burn_heat*burn,wall:wall,face:face,pc:pressure,tc:t,ea:ea,state:state,intake_flow:i,exhaust_flow:o,valve_open:clamp(ea/area(e.exhaust_valve.diameter_mm*0.001),0.0,1.0),work:work,pressure:final_pressure,exhaust_enthalpy:enth}
+}
+
+test "slider crank respects compression ratio and swept volume" {
+    let b=0.086
+    let s=0.086
+    let c=area(b)*s/9.0
+    assert std.f64.abs(volume(b,s,0.145,c,0.0)-c)<1e-12
+    assert std.f64.abs(volume(b,s,0.145,c,180.0)-(c+area(b)*s))<1e-12
+}
+
+@derive(Copy)
+struct Face {m:f64,p:f64,u:f64,h:f64,err:f64,branch:f64}
+fn valve_face(pc:f64,tc:f64,y:f64,yo:f64,p:f64,t:f64,u:f64,a:f64,bore:f64)->Face {
+ let tw=chart(t,yo,-u)
+ let pw=p*std.f64.exp((st(tw,yo)-st(t,yo))/rg(yo))
+ if a==0.0 || std.f64.abs(pc-pw)<1e-7 {return Face {m:0.0,p:pw,u:0.0,h:enthal(tc,y),err:0.0,branch:0.0}}
+ let pos=pc>pw
+ let lo=0.0
+ let hi=0.0
+ if pos {hi=snd(throat(tc,y),y)} else {
+    lo=-snd(tw,yo)
+    for k in 0..10 {lo=-snd(chart(t,yo,lo-u),yo)}
+ }
+ let ans=Face {m:0.0,p:pw,u:0.0,h:0.0,err:1.0,branch:0.0}
+ let target=enthal(tc,y)
+ let s0=st(t,yo)
+ for j in 0..48 {
+    let v=0.5*(lo+hi)
+    let z=chart(t,yo,v-u)
+    let ps=p*std.f64.exp((st(z,yo)-s0)/rg(yo))
+    let ts=if pos {invert(target-0.5*v*v,y,true)} else {z}
+    let ht=if pos {target} else {enthal(ts,yo)+0.5*v*v}
+    let tt=if pos {tc} else {invert(ht,yo,true)}
+    let pu=if pos {pc} else {ps*std.f64.exp((st(tt,yo)-st(ts,yo))/rg(yo))}
+    let donor=if pos {y} else {yo}
+    let q=nozzle(pu,tt,donor,if pos {ps} else {pc},a)
+    let m=ps*v*bore/(rg(donor)*ts)
+    let err=if pos {m-q} else {m+q}
+    ans=Face {m:m,p:ps,u:v,h:ht,err:err,branch:if pos {1.0} else {-1.0}}
+    if std.f64.abs(err)<1e-9 {return ans}
+    if err>0.0 {hi=v} else {lo=v}
+ }
+ ans
+}
+
+test "exhaust characteristic supports closure, discharge and reversion" {
+    let out=valve_face(400000.0,1000.0,1.0,0.0,101325.0,600.0,0.0,0.0001,0.001)
+    let rev=valve_face(80000.0,600.0,0.0,1.0,101325.0,800.0,0.0,0.0001,0.001)
+    assert out.m>0.0 && rev.m<0.0
+    assert std.f64.abs(out.err)<1e-8 && std.f64.abs(rev.err)<1e-8
+    assert valve_face(400000.0,1000.0,1.0,0.0,101325.0,600.0,0.0,0.0,0.001).m==0.0
+}
