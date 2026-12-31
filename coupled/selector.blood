@@ -102,6 +102,8 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].road=d
     s.motors[next].shaft=Rev {rpm:rpm,plate:shaft.plate,cut:false,angle:shaft.angle}
     s.motors[next].manifold=s.motors[s.active].manifold
+    s.motors[next].cycle.cut=s.motors[s.active].cycle.cut
+    s.motors[next].cycle.cut_progress=s.motors[s.active].cycle.cut_progress
     s.previous=s.active
     s.active=next
     s.fade=0
