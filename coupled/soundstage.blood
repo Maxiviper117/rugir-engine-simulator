@@ -7,7 +7,7 @@ const HISTORY:u64=32768
 struct Stage {
     gain:Vec<f64>, target:Vec<f64>, stems:Vec<f64>,
     position:i32, room:i32, bay:f64, tail:f64, tunnel:f64, garage:f64, pass:f64,
-    tunnel_l:Vec<f64>, tunnel_r:Vec<f64>, garage_l:Vec<f64>, garage_r:Vec<f64>,
+    bore:Tunnel, garage_l:Vec<f64>, garage_r:Vec<f64>,
     history:Vec<f64>, cursor:u64, valid:u64, distance:f64, wind:f64, seed:u64
 }
 
@@ -15,7 +15,7 @@ fn open_air() -> Stage {
     Stage {gain:Vec.filled(LIVE_STEMS,1.0),target:Vec.filled(LIVE_STEMS,1.0),
         stems:Vec.filled(LIVE_FRAMES*2*LIVE_STEMS,0.0),
         position:0,room:0,bay:0.0,tail:0.0,tunnel:0.0,garage:0.0,pass:0.0,
-        tunnel_l:Vec.filled(2321,0.0),tunnel_r:Vec.filled(3049,0.0),
+        bore:new_tunnel(),
         garage_l:Vec.filled(653,0.0),garage_r:Vec.filled(941,0.0),
         history:Vec.filled(HISTORY,0.0),cursor:0,valid:0,distance: -48.0,wind:0.0,seed:8323}
 }
@@ -58,16 +58,15 @@ fn spatial(mut s:Stage,dry:(f64,f64),speed:f64,at:u64) -> (f64,f64) {
     s.tunnel=approach(s.tunnel,s.room==1)
     s.garage=approach(s.garage,s.room==2)
     s.pass=approach(s.pass,s.room==3 && s.valid>7000)
-    let tl=echo_path(mut s.tunnel_l,s.cursor,s.valid,dry.1,0.82)
-    let tr=echo_path(mut s.tunnel_r,s.cursor,s.valid,dry.0,0.79)
+    let reflected=tunnel_sound(mut s.bore,s.history,s.cursor,s.valid,dry,speed)
     let gl=echo_path(mut s.garage_l,s.cursor,s.valid,dry.1,0.56)
     let gr=echo_path(mut s.garage_r,s.cursor,s.valid,dry.0,0.53)
     let side=pass_by(s)
     if s.room==3 {s.distance=std.num.min(180.0,s.distance+speed/LIVE_RATE)}
     s.cursor+=1
     s.valid+=1
-    let l=s.tunnel*0.32*tl+s.garage*0.41*gl+s.pass*side.0
-    let r=s.tunnel*0.32*tr+s.garage*0.41*gr+s.pass*side.1
+    let l=s.tunnel*reflected.0+s.garage*0.41*gl+s.pass*side.0
+    let r=s.tunnel*reflected.1+s.garage*0.41*gr+s.pass*side.1
     s.stems[at+12]=l
     s.stems[at+13]=r
     let direct=1.0-s.pass*s.gain[6]
@@ -111,19 +110,36 @@ fn soundstage(mut s:Stage,mut c:Cabin,frame:u64,d:Drive,exhaust:(f64,f64),
         normal*common.1+nearby+amount*pipes.1),d.velocity,at)
 }
 
-test "reflection paths decay and a pass moves left to right" {
+test "tunnel reflections arrive separately and diffuse into a fading tail" {
     let s=open_air()
     set_scene(mut s,0,1)
     let early:f64=0.0
     let late:f64=0.0
+    let active:u64=0
     for i in 0..24000 {
         let x:f64=if i==0 {1.0} else {0.0}
         let y=spatial(mut s,(x,x),0.0,0)
-        if i>0 && i<2200 {assert y.0==0.0}
-        if i>2200 && i<4000 {early+=y.0*y.0}
-        if i>19000 {late+=y.0*y.0}
+        if i>0 && i<500 {assert y.0==0.0 && y.1==0.0}
+        if i==537 {assert y.0>0.0 && y.1==0.0}
+        if i==729 {assert y.1>0.0}
+        if i>=500 && i<4500 {early+=y.0*y.0}
+        if i>=19000 && i<23000 {
+            late+=y.0*y.0
+            if std.f64.abs(y.0)>0.000001 {active+=1}
+        }
     }
-    assert early>late && late>0.0
+    // Long gaps between isolated repeats leave most of this window silent.
+    assert active>3000 && early>10.0*late && late>0.0
+    // Engine selection invalidates delay memory without reallocating it.
+    s.valid=0
+    for i in 0..5000 {
+        let y=spatial(mut s,(0.0,0.0),20.0,0)
+        assert y.0==0.0 && y.1==0.0
+    }
+}
+
+test "trackside pass moves left to right" {
+    let s=open_air()
     set_scene(mut s,0,3)
     for i in 0..10000 {let _sample=spatial(mut s,(0.5,0.5),25.0,0)}
     let left=pass_by(s)

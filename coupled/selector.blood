@@ -85,6 +85,7 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].master=clean_master()
     s.motors[next].stage.valid=0
     s.motors[next].stage.distance=s.motors[s.active].stage.distance
+    s.motors[next].stage.bore.travel=s.motors[s.active].stage.bore.travel
     s.motors[next].stage.room=s.motors[s.active].stage.room
     s.motors[next].stage.pass=0.0
     s.motors[next].line=quiet_driveline()

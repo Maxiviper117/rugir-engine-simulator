@@ -1,0 +1,77 @@
+namespace rugir.coupled
+
+// A short all-pass section scatters each return before the four paths
+// exchange energy. Buffers are allocated once at engine startup.
+struct TunnelPath {
+    delay:Vec<f64>, scatter:Vec<f64>, decay:f64, damping:f64, low:f64
+}
+
+fn tunnel_path(length:u64,spread:u64,damping:f64) -> TunnelPath {
+    // Equivalent low-frequency decay time of roughly 1.45 seconds.
+    let decay=std.f64.exp(-6.908*length.to_f64()/(1.45*LIVE_RATE))
+    TunnelPath {delay:Vec.filled(length,0.0),scatter:Vec.filled(spread,0.0),
+        decay:decay,damping:damping,low:0.0}
+}
+
+struct Tunnel {
+    near_l:TunnelPath, near_r:TunnelPath, far_l:TunnelPath, far_r:TunnelPath,
+    travel:f64, wall_l:f64, wall_r:f64
+}
+
+fn new_tunnel() -> Tunnel {
+    Tunnel {near_l:tunnel_path(1213,113,0.61),near_r:tunnel_path(1621,167,0.55),
+        far_l:tunnel_path(2203,233,0.48),far_r:tunnel_path(2879,317,0.43),
+        travel:0.0,wall_l:0.0,wall_r:0.0}
+}
+
+fn tunnel_return(mut p:TunnelPath,at:u64,valid:u64) -> f64 {
+    if valid==0 {p.low=0.0}
+    let incoming=if valid>=p.delay.len() {p.delay[at%p.delay.len()]} else {0.0}
+    p.low+=p.damping*(incoming-p.low)
+    let i=at%p.scatter.len()
+    let old=if valid>=p.scatter.len() {p.scatter[i]} else {0.0}
+    let out=old-0.57*p.low
+    p.scatter[i]=p.low+0.57*out
+    out
+}
+
+fn tunnel_send(mut p:TunnelPath,at:u64,source:f64,feedback:f64) {
+    p.delay[at%p.delay.len()]=source+p.decay*feedback
+}
+
+fn wall_tap(history:Vec<f64>,at:u64,valid:u64,delay:f64) -> f64 {
+    let whole=std.f64.floor(delay)
+    if delay>valid.to_f64() {return 0.0}
+    let k=(at+HISTORY-whole.to_u64())%HISTORY
+    history[k]+(delay-whole)*(history[(k+HISTORY-1)%HISTORY]-history[k])
+}
+
+fn tunnel_sound(mut t:Tunnel,history:Vec<f64>,at:u64,valid:u64,
+    dry:(f64,f64),speed:f64) -> (f64,f64) {
+    if valid==0 {t.wall_l=0.0;t.wall_r=0.0}
+    // Metres along the bore. Small changes in clearance move the early
+    // wall and ceiling reflections continuously, even on a long pull.
+    t.travel+=speed/LIVE_RATE
+    let left=22.0*std.f64.sin(2.0*PI*t.travel/53.0)
+    let right=15.0*std.f64.sin(2.0*PI*t.travel/37.0)
+    let l=0.26*wall_tap(history,at,valid,537.0+left)
+        +0.18*wall_tap(history,at,valid,1091.0-right)
+    let r=0.24*wall_tap(history,at,valid,729.0+right)
+        +0.16*wall_tap(history,at,valid,1427.0-left)
+    t.wall_l+=0.64*(l-t.wall_l)
+    t.wall_r+=0.59*(r-t.wall_r)
+
+    // Normalized Hadamard feedback mixes left/right and near/far at
+    // every bounce without increasing energy. Longer paths absorb more.
+    let a=tunnel_return(mut t.near_l,at,valid)
+    let b=tunnel_return(mut t.near_r,at,valid)
+    let c=tunnel_return(mut t.far_l,at,valid)
+    let d=tunnel_return(mut t.far_r,at,valid)
+    let send_l=0.72*dry.0+t.wall_l
+    let send_r=0.72*dry.1+t.wall_r
+    tunnel_send(mut t.near_l,at,send_l,0.5*(a+b+c+d))
+    tunnel_send(mut t.near_r,at,send_r,0.5*(a-b+c-d))
+    tunnel_send(mut t.far_l,at,send_r,0.5*(a+b-c-d))
+    tunnel_send(mut t.far_r,at,-send_l,0.5*(a-b-c+d))
+    (t.wall_l+0.21*(a+b-c-d),t.wall_r+0.21*(a-b+c-d))
+}
