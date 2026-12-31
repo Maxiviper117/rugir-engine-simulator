@@ -11,7 +11,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 596, MAX_ENGINES = 8 };
+enum { BLOCKS = 8, SAMPLES = 960, WIDTH = 660, HEIGHT = 644, MAX_ENGINES = 8 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -25,14 +25,16 @@ static volatile LONG keys, rpm, throttle, limiting, volume = 35;
 static volatile LONG pending, gear, kmh, load, drive_state;
 static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
 static int engine_count;
-static volatile LONG requested, current, cockpit, automatic;
+static volatile LONG requested, current, position, automatic, room;
 static const RECT choices[] = {
-    {195,396,410,432},{417,396,632,432},
+    {195,396,300,432},{306,396,411,432},{417,396,522,432},{528,396,632,432},
+    {195,492,300,528},{306,492,411,528},{417,492,522,528},{528,492,632,528},
     {195,444,410,480},{417,444,632,480}
 };
+enum { CHOICES = sizeof(choices)/sizeof(choices[0]) };
 
 static int choice_at(POINT point) {
-    for (int i=0; i<4; ++i)
+    for (int i=0; i<CHOICES; ++i)
         if (PtInRect(&choices[i],point)) return i;
     return -1;
 }
@@ -143,20 +145,22 @@ static void draw(HDC dest) {
     fill(dc,195,313,437,7,track);
     fill(dc,195,313,437*power/100,7,RGB(80,209,183));
     SetViewportOrgEx(dc,0,0,NULL);
-    label(dc,28,404,small,white,L"C   SOUND");
+    label(dc,28,404,small,white,L"C / V   SOUND");
     label(dc,28,452,small,white,L"A   SHIFT MODE");
-    const wchar_t *captions[] = {L"EXTERIOR",L"COCKPIT",L"MANUAL",L"AUTOMATIC"};
-    int modes[] = {read_state(&cockpit),read_state(&automatic)};
-    for (int i=0; i<4; ++i) {
+    label(dc,28,500,small,white,L"B   SPACE");
+    const wchar_t *captions[CHOICES] = {L"EXTERIOR",L"COCKPIT",L"ENGINE",L"EXHAUST",
+        L"ROAD",L"TUNNEL",L"GARAGE",L"TRACKSIDE",L"MANUAL",L"AUTOMATIC"};
+    int modes[] = {read_state(&position),read_state(&room),read_state(&automatic)};
+    for (int i=0; i<CHOICES; ++i) {
         RECT r=choices[i];
-        bool on=modes[i/2]==i%2;
+        bool on=modes[i/4]==i%4;
         fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,on ? RGB(80,209,183) : track);
         SetTextColor(dc,on ? RGB(17,21,25) : white);
         DrawTextW(dc,captions[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
-    fill(dc,28,497,604,1,track);
-    label(dc,28,516,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
-    label(dc,28,550,small,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
+    fill(dc,28,545,604,1,track);
+    label(dc,28,564,small,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
+    label(dc,28,598,small,muted,L"Shift   Clutch          N   Neutral              - / +   Volume          Esc   Exit");
     BitBlt(dest,0,0,WIDTH,HEIGHT,dc,0,0,SRCCOPY);
     SelectObject(dc,old);
     DeleteObject(bitmap);
@@ -182,7 +186,10 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         int index=tab_at(point);
         if (index>=0) InterlockedExchange(&requested,index);
         int choice=choice_at(point);
-        if (choice>=0) InterlockedExchange(choice<2 ? &cockpit : &automatic,choice%2);
+        if (choice>=0) {
+            volatile LONG *mode=choice<4 ? &position : choice<8 ? &room : &automatic;
+            InterlockedExchange(mode,choice%4);
+        }
         return 0;
     }
     case WM_SETCURSOR: {
@@ -203,7 +210,9 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         }
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
         else if (key=='A' && !(data & (1L<<30))) InterlockedXor(&automatic,1);
-        else if (key=='C' && !(data & (1L<<30))) InterlockedXor(&cockpit,1);
+        else if (key=='C' && !(data & (1L<<30))) InterlockedExchange(&position,read_state(&position)==1 ? 0 : 1);
+        else if (key=='V' && !(data & (1L<<30))) InterlockedExchange(&position,(read_state(&position)+1)%4);
+        else if (key=='B' && !(data & (1L<<30))) InterlockedExchange(&room,(read_state(&room)+1)%4);
         else if ((key=='E' || key=='Q' || key=='N') && !(data & (1L<<30)))
             InterlockedExchange(&pending,key=='E' ? 1 : key=='Q' ? 2 : 3);
         else if ((key==VK_OEM_PLUS || key==VK_ADD) && read_state(&volume)<100)
@@ -298,7 +307,7 @@ int32_t rugir_live_open(uint64_t initial) {
     WAVEFORMATEX fmt = {WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
     if (initial>=(uint64_t)engine_count) return 1;
     current=requested=(LONG)initial;
-    cockpit=automatic=0;
+    position=automatic=room=0;
     completed = CreateEventW(NULL,FALSE,FALSE,NULL);
     ready = CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!completed || !ready) goto fail;
@@ -320,8 +329,8 @@ int32_t rugir_live_input(void) {
     LONG state = read_state(&keys);
     if (state<0) return -1;
     LONG held=(state & 24) ? 4 : (state & 6) ? 2 : (state & 1);
-    // Decimal fields shared with selected_block: auto, clutch, view, engine, shift, pedal.
-    return 100000*read_state(&automatic)+((state & 32) ? 10000 : 0)+1000*read_state(&cockpit)
+    // Decimal fields shared with selected_block: room, auto, clutch, view, engine, shift, pedal.
+    return 1000000*read_state(&room)+100000*read_state(&automatic)+((state & 32) ? 10000 : 0)+1000*read_state(&position)
         +100*read_state(&requested)+10*InterlockedExchange(&pending,0)+held;
 }
 

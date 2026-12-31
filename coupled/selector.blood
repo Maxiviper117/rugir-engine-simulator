@@ -82,6 +82,11 @@ fn switch_to(mut s:Selector, next:u64) {
     }
     s.motors[next].cabin=new_cabin(s.motors[next].inlet.voice)
     s.motors[next].cabin.mix=s.motors[s.active].cabin.mix
+    s.motors[next].master=clean_master()
+    s.motors[next].stage.valid=0
+    s.motors[next].stage.distance=s.motors[s.active].stage.distance
+    s.motors[next].stage.room=s.motors[s.active].stage.room
+    s.motors[next].stage.pass=0.0
     s.motors[next].line=quiet_driveline()
     s.motors[next].whine=quiet_gears()
     s.motors[next].road=d
@@ -95,13 +100,16 @@ fn switch_to(mut s:Selector, next:u64) {
 fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     // The host keeps the latest choice latched, so rapid clicks settle on
     // the last selection once the current transition has completed.
-    // Decimal fields from rugir_live_input: auto, clutch, view, engine, shift, pedal.
-    let automatic=input>=100000
+    // Decimal fields from rugir_live_input: room, auto, clutch, view, engine, shift, pedal.
+    let room=input/1000000
+    let automatic=(input/100000)%10==1
     let held=(input/10000)%10==1
-    let cockpit=(input/1000)%10==1
+    let position=(input/1000)%10
+    let cockpit=position==1
     if held {clutch_pedal(mut s.motors[s.active].road,true)}
     switch_to(mut s,((input/100)%10).to_u64())
     let a=s.active
+    set_scene(mut s.motors[a].stage,position,room)
     s.motors[a].cabin.inside=cockpit
     let pedal=shift_controls(mut s.gearbox,mut s.motors[a].road,automatic,input%100,s.engines[a].redline_rpm)
     // Honor a gear tap in the same input block as pedal release.
@@ -109,6 +117,7 @@ fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     live_block(s.engines[a],mut s.motors[a],pedal,mut pcm)
     if s.fade<FADE_FRAMES {
         let p=s.previous
+        set_scene(mut s.motors[p].stage,position,room)
         s.motors[p].cabin.inside=cockpit
         clutch_pedal(mut s.motors[p].road,held)
         live_block(s.engines[p],mut s.motors[p],pedal,mut s.tail)
@@ -118,6 +127,12 @@ fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
             for ch in 0..2 {
                 let j=2*i+ch
                 pcm[j]=s.tail[j]+mix*(pcm[j]-s.tail[j])
+            }
+            for channel in 0..(2*LIVE_STEMS) {
+                let j=i*2*LIVE_STEMS+channel
+                let tail=s.motors[p].stage.stems[j]
+                let next=s.motors[a].stage.stems[j]
+                s.motors[a].stage.stems[j]=tail+mix*(next-tail)
             }
             s.fade+=1
         }
