@@ -98,7 +98,7 @@ static void draw_oval(HDC dc) {
     SelectObject(dc,brush);
     SelectObject(dc,pen);
     wchar_t caption[48];
-    swprintf(caption,48,L"LAP %ld   /   2 KM",lap);
+    swprintf(caption,48,L"LAP %ld  /  1.5 KM",lap);
     RECT bounds={OVAL_X,OVAL_Y,right,bottom};
     SetTextColor(dc,white);
     DrawTextW(dc,caption,-1,&bounds,DT_CENTER|DT_VCENTER|DT_SINGLELINE);

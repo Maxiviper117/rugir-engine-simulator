@@ -3,7 +3,7 @@ namespace rugir.coupled
 // Dry stereo pairs for exhaust, induction, structure, transmission,
 // differential and road, followed by the environment return.
 const LIVE_STEMS:u64=7
-// Covers the longest oval propagation path (under 456 m at 343 m/s).
+// Covers the longest oval propagation path (under 343 m at 343 m/s).
 const HISTORY:u64=65536
 struct Stage {
     gain:Vec<f64>, target:Vec<f64>, stems:Vec<f64>,

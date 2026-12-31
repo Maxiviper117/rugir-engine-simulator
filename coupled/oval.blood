@@ -2,8 +2,8 @@ namespace rugir.coupled
 
 // Metres along the racing line, measured from the trackside microphone.
 // Each half-lap is a straight followed by a constant-radius 180 degree turn.
-const STRAIGHT_M:f64=600.0
-const TURN_M:f64=400.0
+const STRAIGHT_M:f64=450.0
+const TURN_M:f64=300.0
 const HALF_LAP_M:f64=STRAIGHT_M+TURN_M
 const LAP_M:f64=2.0*HALF_LAP_M
 const RADIUS_M:f64=TURN_M/PI
@@ -60,9 +60,10 @@ test "oval is tangent continuous with enough delay history for a whole lap" {
     let near=oval_position(0.0)
     let far=oval_position(HALF_LAP_M)
     assert near.0==0.0 && near.1==OFFSET_M
-    assert far.0==0.0 && far.1>250.0
+    assert LAP_M==1500.0
+    assert far.0==0.0 && bounded(far.1,195.9,196.1)
     let prev=near
-    for i in 1..2001 {
+    for i in 1..(LAP_M.to_u64()+1) {
         let pos=oval_position(i.to_f64())
         let dx=pos.0-prev.0
         let dy=pos.1-prev.1
@@ -72,7 +73,8 @@ test "oval is tangent continuous with enough delay history for a whole lap" {
         prev=pos
     }
     assert prev.0==near.0 && prev.1==near.1
-    let joins:Vec<f64>=[300.0,700.0,1300.0,1700.0]
+    let end=STRAIGHT_M*0.5
+    let joins:Vec<f64>=[end,end+TURN_M,HALF_LAP_M+end,LAP_M-end]
     for i in 0..joins.len() {
         let before=oval_position(joins[i]-0.01)
         let after=oval_position(joins[i]+0.01)
@@ -92,10 +94,10 @@ test "trackside loops past the listener and remains audible on the far straight"
     advance_oval(mut s.oval,48.0)
     let right=trackside(s)
     assert left.0>left.1 && right.1>right.0
-    advance_oval(mut s.oval,952.0)
+    advance_oval(mut s.oval,HALF_LAP_M-48.0)
     let far=trackside(s)
     assert far.0>0.0 && far.0<near.0 && far.0==far.1
-    advance_oval(mut s.oval,999.999)
+    advance_oval(mut s.oval,HALF_LAP_M-0.001)
     let before=trackside(s)
     let _crossing=spatial(mut s,(0.5,0.5),96.0,0)
     let after=trackside(s)
