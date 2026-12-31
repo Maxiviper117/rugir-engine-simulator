@@ -70,7 +70,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         let r=motor.shaft
         let delta=r.rpm*6.0/LIVE_RATE+twist
         let torque=0.0
-        mixture(mut motor.cycle,r,motor.manifold)
+        mixture(mut motor.cycle,r,motor.road,motor.manifold)
         // Plenum filling trails the plate. A snap opening adds a short
         // attack, and residual charge decays over several firings on lift.
         motor.manifold+=0.00038*(r.plate-motor.manifold)

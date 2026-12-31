@@ -68,9 +68,12 @@ fn retime_pipe(mut t:Tube,scale:f64) {
     t.speed/=scale
 }
 
-fn mixture(mut c:LiveCycle,r:Rev,manifold:f64) {
-    if r.plate<0.025 && r.rpm>2350.0 {c.cut=true}
-    if r.plate>0.06 || r.rpm<1650.0 {c.cut=false}
+fn mixture(mut c:LiveCycle,r:Rev,d:Drive,manifold:f64) {
+    // Only cut fuel on overrun when the wheels back-drive the crank.
+    // Coasting through zero torque must not toggle the cut every sample.
+    let connected=d.gear!=0 && !clutch_open(d)
+    if !connected || r.plate>0.06 || r.rpm<1650.0 {c.cut=false}
+    else if d.transmitted_nm<0.0 && r.plate<0.025 && r.rpm>2350.0 {c.cut=true}
     // A hot lift leaves a short-lived fuel film and admits fresh air.
     c.film+=0.00012*((if c.cut {0.0} else {manifold})-c.film)
     c.oxygen+=0.0006*((if c.cut {1.0} else {0.0})-c.oxygen)
@@ -90,18 +93,74 @@ test "motoring, pressure release and hot lift use independent energy stores" {
         assert c.motored[180]>1000000.0 && c.fired[200]>c.fired[120]
         let r=idle()
         r.rpm=4200.0
+        let d=parked(.Gtr)
+        d.gear=2
+        d.transmitted_nm= -65.0
         c.film=0.9
-        for i in 0..1500 {mixture(mut c,r,0.0)}
+        for i in 0..1500 {mixture(mut c,r,d,0.0)}
         assert c.cut && afterfire(mut c,0.0,1.0)==0.0
         c.heat=0.9
         assert afterfire(mut c,0.01,1.0)>0.1 && c.film<0.2
         r.rpm=1400.0
-        mixture(mut c,r,0.0)
+        mixture(mut c,r,d,0.0)
         assert !c.cut
         let m=start_live(e,.Gtr)
         let before=m.travel[0].speed
         m.manifold=1.0
         warm_exhaust(mut m)
         assert m.travel[0].speed>before
+    }
+}
+
+test "overrun cut requires back-drive and clears on clutch or neutral" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v6.json")?)?
+        let c=reference_cycle(e)
+        let d=parked(.Standard)
+        let r=idle()
+        r.rpm=4000.0
+        d.gear=2
+        d.transmitted_nm=20.0
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+        d.transmitted_nm= -60.0
+        mixture(mut c,r,d,0.0)
+        assert c.cut
+        clutch_pedal(mut d,true)
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+        clutch_pedal(mut d,false)
+        d.shift=0.0
+        mixture(mut c,r,d,0.0)
+        assert c.cut
+        select_gear(mut d,3,e.redline_rpm)
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+    }
+}
+
+test "live free revs keep an audible exhaust through throttle lift" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let m=start_live(e,.Standard)
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        let idle_energy=0.0
+        let coast_energy=0.0
+        for i in 0..165 {
+            let pedal=if i>=40 && i<75 {1.0} else {0.0}
+            live_block(e,mut m,pedal,mut pcm)
+            if i>=10 && i<40 || i>=116 && i<146 {
+                let energy=0.0
+                for j in 0..pcm.len() {energy+=pcm[j]*pcm[j]}
+                if i<40 {idle_energy+=energy}
+                else {
+                    assert m.shaft.rpm>1650.0 && m.shaft.plate<0.01
+                    coast_energy+=energy
+                }
+            }
+        }
+        // Equal 300 ms windows. A cut used to put the coast more than
+        // 10 dB below idle, followed by a hard step as fueling returned.
+        assert idle_energy>0.0 && coast_energy>0.5*idle_energy
     }
 }
