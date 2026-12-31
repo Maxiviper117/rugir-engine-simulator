@@ -5,11 +5,11 @@ struct Cabin {
     body:HeaderResonance, cavity:HeaderResonance, tunnel:HeaderResonance, panel:HeaderResonance
 }
 
-fn new_cabin() -> Cabin {
-    Cabin {inside:false,mix:0.0,lowpass:lowpass_coeff(1050.0,LIVE_RATE),left:0.0,right:0.0,
-        body:header_resonance(128.0,2.0,0.35,1.0/LIVE_RATE),
+fn new_cabin(v:Voice) -> Cabin {
+    Cabin {inside:false,mix:0.0,lowpass:lowpass_coeff(v.cutoff_hz,LIVE_RATE),left:0.0,right:0.0,
+        body:header_resonance(v.body_hz,2.0,0.35,1.0/LIVE_RATE),
         cavity:header_resonance(240.0,2.4,0.20,1.0/LIVE_RATE),
-        panel:header_resonance(3200.0,1.4,0.42,1.0/LIVE_RATE),
+        panel:header_resonance(3200.0,1.4,0.42*v.rasp,1.0/LIVE_RATE),
         tunnel:header_resonance(1350.0,2.2,0.23,1.0/LIVE_RATE)}
 }
 
@@ -36,7 +36,7 @@ fn listener(mut c:Cabin,exhaust:(f64,f64),air:f64,tick:f64,box:f64,line:f64) -> 
 }
 
 test "reversing a cockpit fade preserves filter history and exterior levels" {
-    let c=new_cabin()
+    let c=new_cabin(base_voice())
     let outside=listener(mut c,(0.4,0.2),0.1,0.0,0.0,0.0)
     assert outside.0==0.5 && bounded(outside.1,0.2999,0.3001)
     c.inside=true
@@ -55,7 +55,7 @@ test "cockpit switches under load without affecting the car and follows engine s
         let text=std.sys.Fs.read_text("examples/v2/p60.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let e=s.engines[s.active]
-        let reference=start_live(e,.Gtr)
+        let reference=tuned_live(e,.Gtr,voice_for("p60"))
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         let dry=Vec.filled(LIVE_FRAMES*2,0.0)
         let difference=0.0

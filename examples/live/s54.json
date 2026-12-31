@@ -1,0 +1,10 @@
+{
+  "long_mm": 345,
+  "short_mm": 205,
+  "switch_rpm": 5100,
+  "induction": 1.36,
+  "mechanical": 1.28,
+  "body_hz": 125,
+  "cutoff_hz": 1260,
+  "rasp": 1.12
+}

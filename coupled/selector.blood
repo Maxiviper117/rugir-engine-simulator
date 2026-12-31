@@ -49,7 +49,7 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         }
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
             else if name=="p60" {.Gtr} else {.Standard}
-        let motor=start_live(e,vehicle)
+        let motor=tuned_live(e,vehicle,voice_for(name))
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
         engines.push(move e)
@@ -80,7 +80,7 @@ fn switch_to(mut s:Selector, next:u64) {
         if target>limit {d.gear=0; d.load=0.0}
         else if d.clutch==.Auto && target>1200.0 {rpm=target}
     }
-    s.motors[next].cabin=new_cabin()
+    s.motors[next].cabin=new_cabin(s.motors[next].inlet.voice)
     s.motors[next].cabin.mix=s.motors[s.active].cabin.mix
     s.motors[next].line=quiet_driveline()
     s.motors[next].whine=quiet_gears()
