@@ -6,6 +6,8 @@ Rugir ("to roar" in Portuguese) is an experimental engine simulator. It synthesi
 
 > Research prototype: not a calibrated engine-design or dyno tool. Physical fidelity and perceptual realism are work in progress. The high-resolution models currently run offline, not in real time.
 
+See the [source map](docs/layout.md) for the CLI, solver, live audio and dashboard entry points.
+
 ## Make shortcuts
 
 From the repository root, run `make help` to list the targets. GNU Make, Blood and Python 3 are required for the full workflow. The Windows dashboard also needs the [UI build tools](#optional-blood-ui-dashboard).

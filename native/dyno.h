@@ -1,4 +1,4 @@
-// Dashboard telemetry from coupled/dyno.blood. Never wait for the UI on
+// Dashboard telemetry from src/coupled/analysis/dyno.blood. Never wait for the UI on
 // the audio thread. All plotting and history scrolling stay on the UI.
 enum { TELEMETRY=188, COLUMNS=86, ORDERS=12 };
 static SRWLOCK dyno_lock=SRWLOCK_INIT;

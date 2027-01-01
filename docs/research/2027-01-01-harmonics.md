@@ -23,8 +23,8 @@ The last two runs show a large fall in both repeatable treble and residual modul
 ## Separate excitation from radiation
 
 1. Compare cylinder pressure, valve flow and primary pressure at matched work and crank speed.
-2. Follow incident and reflected pipe pressure through the [collector](../../coupled/collectors.blood) and [outlet](../../coupled/live_exhaust.blood). A large internal standing wave can coexist with weak net outgoing power.
-3. Measure the aperture and free jet separately before combining their delayed signals at the [receiver](../../coupled/propagation.blood). Keep relative phase when summing banks.
+2. Follow incident and reflected pipe pressure through the [collector](../../src/coupled/exhaust/collectors.blood) and [outlet](../../src/coupled/exhaust/live_exhaust.blood). A large internal standing wave can coexist with weak net outgoing power.
+3. Measure the aperture and free jet separately before combining their delayed signals at the [receiver](../../src/coupled/audio/propagation.blood). Keep relative phase when summing banks.
 4. Compare the resulting firing harmonics and treble modulation with the [trackside checks](2027-01-01-trackside.md). The receiver modulation statistic differs from the dry coherence statistic above.
 
 The [live measurement guide](../live-audio.md#controlled-pass-measurements) describes the current probes. Preserve the distinction between a change in combustion work, a change in radiation efficiency and cancellation at the listener.

@@ -12,7 +12,7 @@ else
 CLI := rugir
 endif
 
-CORE := $(wildcard *.blood coupled/*.blood native/*.c native/*.h)
+CORE := package.blood $(wildcard src/*.blood src/*/*.blood src/*/*/*.blood native/*.c native/*.h)
 DASH := $(wildcard dashboard/src/*.blood dashboard/src/*.h) dashboard/package.blood dashboard/package.lock scripts/build_dashboard.py
 
 # Resolve the same preset names for live playback, validation and rendering.

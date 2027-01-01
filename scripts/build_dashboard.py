@@ -36,22 +36,18 @@ with tempfile.TemporaryDirectory(prefix="rugir-ui-") as tmp:
         shutil.copytree(cache / digest, work / "pkg" / name)
     stage = work / "app"
     shutil.copytree(root / "native", stage / "native")
-    shutil.copytree(root / "coupled", stage / "coupled")
-    for path in root.glob("*.blood"):
-        if path.name not in ("main.blood", "package.blood"):
-            shutil.copy(path, stage)
-    shutil.copy(app / "src/spectrogram.blood", stage / "coupled")
+    shutil.copytree(root / "src", stage / "src")
+    shutil.copy(app / "src/spectrogram.blood", stage / "src/coupled/analysis")
     # Test the DSP before adding the UI workspace and its upstream test dependencies.
     shutil.copy(root / "package.blood", stage)
-    shutil.copy(root / "main.blood", stage)
     subprocess.run(["blood", "test", "-k", "spectrogram"], cwd=stage, check=True)
     (work / "workspace.blood").write_text('Workspace { members: ["app", "pkg/*"] }')
-    shutil.copy(app / "src/main.blood", stage)
+    shutil.copy(app / "src/main.blood", stage / "src")
     for header in (app / "src").glob("*.h"):
         shutil.copy(header, stage / "native")
     manifest = (root / "package.blood").read_text()
     manifest = manifest.replace('libs: [', 'libs: ["comctl32", ')
-    manifest = manifest.replace('src: "."', 'src: "."\n    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }]')
+    manifest = manifest.replace('src: "src"', 'src: "src"\n    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }]')
     manifest = manifest.replace('symbols: [', 'symbols: ["rugir_dash_*", ')
     manifest = manifest.replace('common: Link {', 'common: Link { c_flags: ["-DRUGIR_BLOOD_UI"],')
     (stage / "package.blood").write_text(manifest)

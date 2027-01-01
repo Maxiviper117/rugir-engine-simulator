@@ -4,9 +4,9 @@
 
 ## Where the model makes an assumption
 
-[Bulk flow](../../coupled/bulk_flow.blood) collects mass, turbulent energy, axial momentum and kinetic energy. It already estimates the energy lost when parallel streams of different speeds mix. [Live exhaust](../../coupled/live_exhaust.blood) adds that loss to the energy entering a shared gas volume.
+[Bulk flow](../../src/coupled/flow/bulk_flow.blood) collects mass, turbulent energy, axial momentum and kinetic energy. It already estimates the energy lost when parallel streams of different speeds mix. [Live exhaust](../../src/coupled/exhaust/live_exhaust.blood) adds that loss to the energy entering a shared gas volume.
 
-[Flow radiation](../../coupled/flow_radiation.blood) then computes a pressure scale from chamber density ρ, collector bulk speed U and a local turbulent velocity sample u′.
+[Flow radiation](../../src/coupled/exhaust/flow_radiation.blood) then computes a pressure scale from chamber density ρ, collector bulk speed U and a local turbulent velocity sample u′.
 
 $$
 p'_c = \rho U u'
@@ -47,7 +47,7 @@ At 6,000 RPM a four-stroke V12 averages 600 firings per second, or 300 per six-c
 
 ## Spatial coherence remains an open question
 
-The collector's [eddy sampler](../../coupled/turbulence.blood) passes zero for its patch parameter, bypassing the spatial averaging used by the intake. A single velocity sample therefore drives each bank's plane-wave source. For N independent equal-area patches of equal variance, averaging reduces RMS by a factor of √N. Correlated patches can behave very differently.
+The collector's [eddy sampler](../../src/coupled/flow/turbulence.blood) passes zero for its patch parameter, bypassing the spatial averaging used by the intake. A single velocity sample therefore drives each bank's plane-wave source. For N independent equal-area patches of equal variance, averaging reduces RMS by a factor of √N. Correlated patches can behave very differently.
 
 | Independent patches | Reduction in RMS level |
 | ---: | ---: |

@@ -1,6 +1,6 @@
 # Coupled baseline v2
 
-The renderer in `coupled/` runs inside the native Blood CLI. All examples use the same cylinder loop, one mixed intake volume and one collector per exhaust bank. Event phases, cylinder identifiers, bank membership, modal participation, geometry and operating controls come from JSON. There is no engine-name dispatch. Shared WAV writing and anti-alias decimation live in the root renderer.
+The [coupled renderer](../src/coupled/offline/render.blood) runs inside the native Blood CLI. All examples use the same cylinder loop, one mixed intake volume and one collector per exhaust bank. Event phases, cylinder identifiers, bank membership, modal participation, geometry and operating controls come from JSON. There is no engine-name dispatch. Shared WAV writing and anti-alias decimation live in the [v1 renderer](../src/v1/render.blood).
 
 ## Compatibility and migration
 
