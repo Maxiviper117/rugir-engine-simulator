@@ -33,7 +33,7 @@ struct LiveBank {
     layer:ShearLayer, edge_pa:f64, entropy_pa:f64,
     hot_flux:f64, inlet_temp:f64, feed:Inflow, pocket:GasCell, collector_gas:GasCell, chamber_gas:GasCell, pipe_gas:GasCell,
     shear:Eddy, plume:Vec<JetZone>, chamber_in:f64, pipe_in:f64, chamber:f64, temperature:f64,
-    acoustic_u:f64, bypass:f64, filtered:f64, cutoff:f64,
+    acoustic_u:f64, bypass:f64,
     path:Vec<f64>, left:MicTap, right:MicTap
 }
 
@@ -43,18 +43,26 @@ fn create_bank(b:Exhaust, air:f64,index:u64) -> LiveBank {
         tail:pipe_shell(b.diameter_m,b.length_m-b.start_m-b.chamber_m,c),lip:quiet_lip(),
         silencer:true,valved:true,wall_mm:1.5,radial:chamber_mode(3.83171,b,c),
         dipole:chamber_mode(1.84118,b,c),layer:shear_layer(b.gas_temp_k),
-        edge_pa:0.0,entropy_pa:0.0,hot_flux:0.0,inlet_temp:b.gas_temp_k,feed:no_flow(),pocket:gas_cell(),collector_gas:gas_cell(),chamber_gas:gas_cell(),pipe_gas:gas_cell(),shear:eddy(31013+7919*index),plume:free_jet(13007+7919*index),chamber_in:0.0,pipe_in:0.0,chamber:b.gas_temp_k,temperature:b.gas_temp_k,acoustic_u:0.0,bypass:0.0,filtered:0.0,
-        cutoff:lowpass_coeff(std.num.min(1600.0,b.muffler_cutoff_hz),LIVE_RATE),
+        edge_pa:0.0,entropy_pa:0.0,hot_flux:0.0,inlet_temp:b.gas_temp_k,feed:no_flow(),pocket:gas_cell(),collector_gas:gas_cell(),chamber_gas:gas_cell(),pipe_gas:gas_cell(),shear:eddy(31013+7919*index),plume:free_jet(13007+7919*index),chamber_in:0.0,pipe_in:0.0,chamber:b.gas_temp_k,temperature:b.gas_temp_k,acoustic_u:0.0,bypass:0.0,
         path:Vec.filled(SLOTS,0.0),left:mic_tap(b,-0.09,air),right:mic_tap(b,0.09,air)}
 }
 
-fn outlet(mut bank:LiveBank, radiated:f64, target:f64) -> f64 {
+fn outlet(mut bank:LiveBank, muffled:f64, radiated:f64, target:f64) -> f64 {
     // A moving valve crossfades continuously. Both paths run even at the
     // stops so reopening the valve never exposes stale filter history.
     let rate=if target>bank.bypass {0.0006} else {0.00018}
     bank.bypass+=live_alpha(rate)*(target-bank.bypass)
-    bank.filtered+=bank.cutoff*(radiated-bank.filtered)
-    0.008*bank.filtered*(1.0-bank.bypass)+0.009*radiated*bank.bypass
+    0.008*muffled*(1.0-bank.bypass)+0.009*radiated*bank.bypass
+}
+
+test "silencer valve selects filtered and direct pressure independently" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let bank=create_bank(e.exhaust_banks[0],343.0,0)
+        assert outlet(mut bank,1.0,-1.0,0.0)==0.008
+        bank.bypass=1.0
+        assert outlet(mut bank,1.0,-1.0,1.0)== -0.009
+    }
 }
 
 fn drive_primary(mut motor:LiveEngine, i:u64, flow:f64, valve:f64) {
@@ -89,7 +97,7 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
     let right=0.0
     for i in 0..motor.banks.len() {
         let opening=if motor.banks[i].valved {target} else {0.0}
-        let sample=if motor.banks[i].silencer {outlet(mut motor.banks[i],motor.pipes.muffled[i],opening)}
+        let sample=if motor.banks[i].silencer {outlet(mut motor.banks[i],motor.pipes.muffled[i],motor.pipes.far[i],opening)}
             else {0.009*motor.pipes.far[i]}
         let n=e.cylinders.len()
         let exit=n+motor.banks.len()+2*i+1

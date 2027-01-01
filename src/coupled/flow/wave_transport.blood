@@ -1,39 +1,48 @@
 namespace rugir.coupled
 
-struct WaveState {cells:Vec<f64>,mean:f64,a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64}
+@derive(Copy)
+struct WaveCell {past:f64,centre:f64,right:f64,flux:f64}
+
+fn empty_cell() -> WaveCell {WaveCell {past:0.0,centre:0.0,right:0.0,flux:0.0}}
+
+struct WaveState {cells:Vec<WaveCell>,mean:f64,a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64}
 fn quiet_wave() -> WaveState {WaveState {cells:[],mean:0.0,a:0.0,b:0.0,c:0.0,d:0.0,e:0.0,f:0.0,g:0.0,h:0.0}}
 
 fn staged_wave(t:Tube) -> WaveState {
     let w=quiet_wave()
-    // Size once for a design characteristic displacement of one third
-    // of the cold travel time. Reserve one causal sample for the line.
-    w.cells=Vec.filled(2*(t.delay/3),0.0)
+    // Allocate once. Each MUSCL stage needs two samples of look-ahead.
+    // Budget 40% of the nominal travel time for the stencil.
+    w.cells=Vec.filled(t.delay/5,empty_cell())
     move w
 }
 
-// Each spatial increment consumes one look-ahead sample from the duct
-// delay. Deposit the signed flux once into the early or late time bin,
-// retaining the balance in the centre. Storing scheduled contributions
-// also conserves pressure if the mean or step changes between samples.
+// Monotonized central reconstruction, returning half the limited slope.
+fn half_slope(l:f64,r:f64) -> f64 {
+    if l*r<=0.0 {return 0.0}
+    let bound=std.num.min(std.f64.abs(l),std.f64.abs(r))
+    clamp(0.25*(l+r),-bound,bound)
+}
+
+// Retarded time increases to the right. Compression travels to the left,
+// so the scalar flux is concave. The entropy solution uses the larger
+// incoming flux at a shock and zero at a fan spanning zero pressure.
+// Store one shared face flux so neighbouring contributions cancel exactly.
 fn nonlinear_line(mut w:WaveState,input:f64,k:f64) -> f64 {
-    let count=w.cells.len()/2
+    let count=w.cells.len()
     if count==0 {return input}
     let step=k/count.to_f64()
     let x=input
     for j in 0..count {
-        let p=x-w.mean
-        let flux=wave_flux(std.f64.abs(p),step)
-        let ready=w.cells[2*j]
-        let next=w.cells[2*j+1]+x
-        if p>=0.0 {
-            w.cells[2*j]=next-flux
-            w.cells[2*j+1]=0.0
-            x=ready+flux
-        } else {
-            w.cells[2*j]=next+flux
-            w.cells[2*j+1]= -flux
-            x=ready
-        }
+        let cell=w.cells[j]
+        let p=cell.centre-w.mean
+        let slope=half_slope(cell.centre-cell.past,x-cell.centre)
+        // Hancock half step. The characteristic speed is bounded by
+        // the same linear continuation as the integrated face flux.
+        let mid=p+clamp(step*p,-1.0,1.0)*slope
+        let incoming=std.num.max(0.0,std.num.max(-cell.right,mid-slope))
+        let flux=wave_flux(incoming,step)
+        w.cells[j]=WaveCell {past:cell.centre,centre:x,right:mid+slope,flux:flux}
+        x=cell.past+(flux-cell.flux)
     }
     x
 }
@@ -89,7 +98,7 @@ fn interpolate_wave(a:f64,b:f64,c:f64,d:f64,x:f64) -> f64 {
 fn propagate_wave(buf:Vec<f64>,at:u64,i:u64,t:Tube,u:f64,fs:f64,mut w:WaveState) -> f64 {
     let scale=t.speed/(t.speed+u)
     let delay=std.num.max(1.0,(t.delay.to_f64()+t.fraction)*scale)
-    let remaining=std.num.max(1.0,delay-(w.cells.len()/2).to_f64())
+    let remaining=std.num.max(1.0,delay-2.0*w.cells.len().to_f64())
     let m=std.f64.floor(remaining).to_u64()
     let f=remaining-m.to_f64()
     let k=at+SLOTS-m
@@ -114,27 +123,59 @@ test "nonlinear propagation converges to pre-shock characteristics at 48 96 and 
         let fs=48000.0*(1<<j).to_f64()
         let w=quiet_wave()
         let shift=0.00015*fs
-        let count=std.f64.floor(shift+1.0).to_u64()
-        w.cells=Vec.filled(2*count,0.0)
+        let count=16u64*(1<<j)
+        w.cells=Vec.filled(count,empty_cell())
         let omega=2.0*PI*400.0/fs
         let error=0.0
         let norm=0.0
         let sum=0.0
+        let harmonic=0.0
         let period=fs.to_u64()/400
         for i in 0..(2*period) {
             let y=nonlinear_line(mut w,std.f64.sin(i.to_f64()*omega),shift)
             if i<period {continue}
             let exact=0.0
-            for k in 0..32 {exact=std.f64.sin(((i-count).to_f64()+shift*exact)*omega)}
+            for k in 0..32 {exact=std.f64.sin(((i-2*count).to_f64()+shift*exact)*omega)}
             error+=(y-exact)*(y-exact)
             norm+=exact*exact
             sum+=y
+            harmonic+=(y-exact)*std.f64.sin(3.0*(i-2*count).to_f64()*omega)
         }
         let relative=std.f64.sqrt(error/norm)
-        assert relative<prev && std.f64.abs(sum)<1e-8
+        assert std.f64.abs(2.0*harmonic/period.to_f64())<0.001/(1<<j).to_f64()
+        assert relative<0.4*prev && std.f64.abs(sum)<1e-8
         prev=relative
     }
     assert prev<0.002
+}
+
+test "lossless 130 mm primary converges for an 8.5 kHz ripple on a 10 kPa pulse" {
+    // Freeze the slow mean during the flat part of the pulse. Compare
+    // pressure and phase together against the implicit characteristics.
+    let previous=0.36
+    for j in 0..3 {
+        let fs=48000.0*(1<<j).to_f64()
+        let period=fs.to_u64()/500
+        let travel=0.13*fs/580.0
+        let k=travel*0.875/101325.0
+        let omega=2.0*PI*8500.0/fs
+        let w=quiet_wave()
+        w.cells=Vec.filled(travel.to_u64()/5,empty_cell())
+        let error=0.0
+        let norm=0.0
+        for i in 0..(2*period) {
+            let y=nonlinear_line(mut w,10000.0+100.0*std.f64.sin(omega*i.to_f64()),k)
+            if i<period {continue}
+            let time=(i-2*w.cells.len()).to_f64()
+            let exact=10000.0
+            for iter in 0..12 {exact=10000.0+100.0*std.f64.sin(omega*(time+k*exact))}
+            error+=(y-exact)*(y-exact)
+            norm+=(exact-10000.0)*(exact-10000.0)
+        }
+        let relative=std.f64.sqrt(error/norm)
+        assert relative<0.35*previous
+        previous=relative
+    }
 }
 
 test "wall attenuation follows the square root law across sample rates" {
@@ -178,4 +219,25 @@ test "fractional retarded transport converges toward the analytical travelling w
         assert error<prev && error<0.015
         prev=error
     }
+}
+
+test "shock and expansion preserve pressure integral and dissipate wave energy" {
+    let w=quiet_wave()
+    w.cells=Vec.filled(6,empty_cell())
+    let sum=0.0
+    let energy=0.0
+    for i in 0..120 {
+        let x=if i<20 {1.0} else if i<60 {-1.0} else if i<80 {1.0} else {0.0}
+        let y=nonlinear_line(mut w,x,3.0)
+        assert bounded(y,-1.0,1.0)
+        // Two samples of latency per stage. Expansion opens a fan,
+        // while the compressive jump stays sharp and stationary.
+        if i==31 {assert y>0.0 && y<0.5}
+        if i==32 {assert y<0.0 && y> -0.5}
+        if i==71 {assert y== -1.0}
+        if i==72 {assert y==1.0}
+        sum+=y
+        energy+=y*y
+    }
+    assert std.f64.abs(sum)<1e-10 && energy<80.0
 }

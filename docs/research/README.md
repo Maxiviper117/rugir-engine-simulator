@@ -18,6 +18,8 @@ Dates use the development machine's local calendar (UTC+02:00 for the January se
 | 2027-01-01 | [Rasp and sample-rate sensitivity](2027-01-01-rasp-and-rate.md) | Cycle averaging shows which harmonics disappeared. A controlled wave exposes a propagation error. |
 | 2027-01-01 | [F50 reference and short revs](2027-01-01-f50-reference.md) | Direct outlet pressure sharpens the attacks but leaves idle and decay comparatively smooth. |
 | 2027-01-01 | [Live exhaust changes and validation](2027-01-01-live-exhaust-validation.md) | All 12 engines completed neutral and second-gear runs at 48 kHz. Includes rate comparisons. |
+| 2027-01-01 | [M3 GTR high-frequency sensitivity](2027-01-01-gtr-rate.md) | The dry exhaust changes most near 4,600 RPM. Tests implicate bidirectional nonlinear transport and numerical diffusion. |
+| 2027-01-01 | [Second-order live waves](2027-01-01-second-order.md) | Less numerical diffusion in the GTR sweep. F50 and LFA high-band sensitivity increased. |
 
 ## Reading the evidence
 

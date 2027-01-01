@@ -28,8 +28,8 @@ fn sample_delay(buffer: Vec<f64>, at: u64, index: u64, t: Tube) -> f64 {
     t.gain*(buffer[first]*(1.0-t.fraction)+buffer[second]*t.fraction)
 }
 
-// Retarded-time simple wave. Split the quadratic flux by propagation
-// direction and extend it linearly at Courant 1 to keep the step monotone.
+// Magnitude of the concave simple-wave flux at the selected face state.
+// Continue linearly at Courant 1 to bound the characteristic speed.
 fn wave_flux(p:f64,k:f64) -> f64 {
     if p*k<=1.0 {return 0.5*k*p*p}
     p-0.5/k
@@ -296,11 +296,13 @@ test "simple wave moves compression earlier and conserves integrated pressure" {
     for i in 1..5 {
         let p=i.to_f64()
         let w=quiet_wave()
-        w.cells=Vec.filled(2,0.0)
-        let early=nonlinear_line(mut w,p,0.6)
+        w.cells=Vec.filled(1,empty_cell())
+        assert nonlinear_line(mut w,p,0.6)==0.0
+        let early=nonlinear_line(mut w,0.0,0.6)
         let centre=nonlinear_line(mut w,0.0,0.6)
         assert early>0.0 && centre>0.0 && std.f64.abs(early+centre-p)<1e-10
         assert nonlinear_line(mut w,-p,0.6)==0.0
+        assert nonlinear_line(mut w,0.0,0.6)==0.0
         assert nonlinear_line(mut w,0.0,0.6)== -centre
         assert nonlinear_line(mut w,0.0,0.6)== -early
     }
@@ -338,9 +340,15 @@ test "live port uses the same incident wave for positive, reversed and sealed fl
         let m=start_live(e,.Standard)
         warm_exhaust(mut m,e)
         let t=m.pipes.tubes[0]
+        // Prime the full return path, including the nonlinear stages.
+        for k in 0..t.delay {
+            m.pipes.backward[m.pipes.cursor]=500.0
+            read_pipes(mut m.pipes)
+            m.pipes.cursor=(m.pipes.cursor+1)%SLOTS
+        }
         for i in 0..3 {
             let at=m.pipes.cursor
-            for k in 0..6 {m.pipes.backward[(at+SLOTS+2-t.delay-k)%SLOTS]=500.0}
+            m.pipes.backward[at]=500.0
             read_pipes(mut m.pipes)
             let incident=m.pipes.in_b[0]
             assert incident>0.0
