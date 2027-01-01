@@ -22,21 +22,6 @@
     "diameter_mm": 42
   },
   {
-    "engine": "p60",
-    "groups": [
-      0,
-      1,
-      2,
-      3,
-      0,
-      1,
-      2,
-      3
-    ],
-    "secondary_mm": 275,
-    "diameter_mm": 48
-  },
-  {
     "engine": "v8",
     "groups": [
       0,

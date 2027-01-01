@@ -20,6 +20,7 @@ Dates use the development machine's local calendar (UTC+02:00 for the January se
 | 2027-01-01 | [Live exhaust changes and validation](2027-01-01-live-exhaust-validation.md) | All 12 engines completed neutral and second-gear runs at 48 kHz. Includes rate comparisons. |
 | 2027-01-01 | [M3 GTR high-frequency sensitivity](2027-01-01-gtr-rate.md) | The dry exhaust changes most near 4,600 RPM. Tests implicate bidirectional nonlinear transport and numerical diffusion. |
 | 2027-01-01 | [Second-order live waves](2027-01-01-second-order.md) | Less numerical diffusion in the GTR sweep. F50 and LFA high-band sensitivity increased. |
+| 2027-01-01 | [F50 and LFA overrun](2027-01-01-overrun-rate.md) | Downstream pressure reconstruction accounts for much of the upper-band rate difference. |
 
 ## Reading the evidence
 

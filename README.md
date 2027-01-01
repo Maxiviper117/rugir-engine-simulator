@@ -15,7 +15,7 @@ From the repository root, run `make help` to list the targets. GNU Make, Blood a
 ```powershell
 make build
 make run ENGINE=s1000rr
-make live ENGINE=gtr
+make live ENGINE=m3
 make validate ENGINE=i4 SCENARIO=baseline-rev
 make render ENGINE=v12 SCENARIO=neutral OUT=results/neutral.wav
 make flyby
@@ -93,7 +93,7 @@ The plot samples estimated crank torque (Nm) and mechanical horsepower against R
 
 ### Switch engines while driving
 
-Click **Engine library** in the Blood dashboard. Filter by **Cars** or **Motorcycles**, or choose **All** to see all twelve engines. Click a card to switch and return to driving. **Back** or **Esc** returns without switching. The active engine is marked in the library.
+Click **Engine library** in the Blood dashboard. Filter by **Cars** or **Motorcycles**, or choose **All** to see all eleven engines. Click a card to switch and return to driving. **Back** or **Esc** returns without switching. The active engine is marked in the library.
 
 The original Windows dashboard uses clickable engine tabs. Both dashboards start on the V12 by default. Engine selection has no keyboard shortcuts.
 
@@ -180,22 +180,6 @@ The [S54 engine file](examples/v2/s54.json) models a naturally aspirated 3.2 L i
 
 The geometry and firing order follow [BMW's E46 M training manual](https://bmwtechinfo.bmwgroup.com/tech_training_manual/ST041%20E46%20M%20Complete%20Vehicle.pdf). The live model uses [BMW's gearbox ratios](https://www.press.bmwgroup.com/usa/article/attachment/T0022127EN_US/41385#page=3) and approximates the [European M3 torque curve](https://www.bmw-m.com/en/topics/magazine-article-pool/bmw-m3-e46-portraet.html) with a 365 Nm peak. Pipe dimensions, valve timing, inertia, tyre radius and acoustic tuning are estimates.
 
-### BMW M3 GTR race preset
-
-Select the M3 GTR while driving. To launch directly, run
-
-```powershell
-.\rugir.exe live gtr
-```
-
-Press **C** for the cockpit mix. Tap **E** to engage first, hold **W**, then shift around 7,500 RPM. Lift off in gear to hear the change in gearbox tone as torque reverses. Press **N** while moving to hear the selected gear fade away while the differential keeps turning.
-
-The [P60 preset](examples/v2/p60.json) uses the [94 Ã— 72 mm geometry and race power figures described by BMW](https://newsroom.bmwgroup.com/americas/bmw-na-50th-anniversary--50-stories-for-50-years--chapter-28-sibling-rivalry-bmw-na-battles-bmw-motorsport-for-the-2001-alms-title/). It models a [flat-plane V8](https://www.press.bmwgroup.com/usa/article/attachment/T0451411EN_US/634278#page=4) with alternating banks and one firing every 90Â°. The 8,200 RPM limiter, cylinder labels, valve and exhaust details, vehicle mass, six gear pairs and 3.90 final drive are simulation choices.
-
-The live GTR uses the same tooth counts for drive ratios and straight-cut whine. Gearbox output revolutions per second times the selected driven gear's tooth count gives the tooth contact frequency. Shaft rotation modulates the tone, and a second gear pair adds harmonics tied to input speed. Torque sets the volume and changes the tone between acceleration and engine braking.
-
-A modeled 39-tooth crown wheel and 10-tooth pinion give the differential a pitch tied to road speed. When the clutch takes up load after a shift or torque changes direction, a short burst excites two transmission case resonances. The gear geometry, shift timing and acoustic response are estimates. All sounds are synthesized in real time without recordings.
-
 ### Lexus LFA preset
 
 For the Lexus LFA-inspired V10, launch from the repository root with
@@ -216,10 +200,10 @@ Drag the seven level controls or press **Home** to restore unity. Levels follow 
 
 ### Recording a drive
 
-Press **R** or click **Record master + stems** to start and stop a take. The app writes a new directory under `results/live-*` with eight synchronized 48 kHz stereo float32 WAVs. Closing the window also finishes the take. For a quick test, run `./rugir.exe live gtr`, tap **A**, **C** and **R**, then hold **W**. Tap **B** to enter the tunnel, lift off and stop with **R**.
+Press **R** or click **Record master + stems** to start and stop a take. The app writes a new directory under `results/live-*` with eight synchronized 48 kHz stereo float32 WAVs. Closing the window also finishes the take. For a quick test, run `./rugir.exe live m3`, tap **A**, **C** and **R**, then hold **W**. Tap **B** to enter the tunnel, lift off and stop with **R**.
 
 - `master.wav` captures the processed stereo mix before monitor volume. Even at 0% monitor volume, the recording and meters stay active.
-- `exhaust.wav`, `intake.wav`, `mechanical.wav`, `gearbox.wav`, `differential.wav` and `road.wav` are dry, pre-fader sources. Their float peaks can exceed Â±1. Lower import gain before integer conversion or playback. All presets omit wind noise. Road carries tyre slip and, on the GTR, driveline vibration. The GTR also has straight-cut mesh and differential tones.
+- `exhaust.wav`, `intake.wav`, `mechanical.wav`, `gearbox.wav`, `differential.wav` and `road.wav` are dry, pre-fader sources. Their float peaks can exceed Â±1. Lower import gain before integer conversion or playback. All presets omit wind noise. Road carries tyre slip.
 - `environment.wav` contains the stereo effect return before its fader. A dry open road can produce a silent return. Summing these stems will differ from the master because microphone filters, faders, distance, DC removal and linked limiting affect the master.
 
 Allow about 184 MB per minute. A separate writer drains a bounded queue. An I/O error or a full queue stops recording and shows an error while playback continues. Check free space and restart the app after an error. Long takes stop automatically near the WAV size limit (about three hours).
@@ -236,7 +220,7 @@ Press **K** to switch the quickshifter on or off for the selected engine. Rugir 
 
 In **Automatic**, hold **W** to launch and accelerate. Light throttle shifts earlier, full throttle shifts near 94% of redline, and slowing down brings you back through the gears. **Q** and **E** override automatic shifts for one second. Hold **Shift** to take over the clutch. **N** holds neutral for free-revving until you tap **E** to resume driving.
 
-Press **C** or click **Exterior** or **Cockpit** on a car. The MT-10 uses **Rider** for its onboard view. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. In the GTR it also brings the gearbox and differential forward. The mix fades over 60 ms and follows you across engine changes.
+Press **C** or click **Exterior** or **Cockpit** on a car. The MT-10 uses **Rider** for its onboard view. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. The mix fades over 60 ms and follows you across engine changes.
 
 Click **ENG+EXH** or press **V** four times from Exterior for an equal blend of the engine bay and stereo exhaust microphones. Lower **Exhaust** for more engine detail, or lower **Intake** and **Mechanical** to bring the exhaust forward. **Home** resets the faders.
 
@@ -263,15 +247,15 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 
 The default chassis uses the overall ratios from [the F50 ownerâ€™s manual, section 1.8](https://s7abe6bda7f063e33.jimcontent.com/download/version/1669887570/module/13251492249/name/Ferrari%20F50%20Owner%27s%20Manual.pdf#page=17). The level-road model uses the vehicle settings from `examples/v2/third.json` as defaults for direct engine-file launches. It accounts for wheel inertia, grip, rolling resistance, drag and engine braking. The dashboard shows speed in km/h and estimated positive engine load as a percentage of available torque. Load affects cylinder pulses, intake sound and the exhaust bypass.
 
-For a manual launch, hold **Shift**, tap **E** for first, raise RPM with **W**, then release **Shift**. While moving, hold **Shift** to coast, change gears with **Q** or **E** and match revs yourself. The dashboard shows **CLUTCH IN** while the pedal is down. Releasing it restores clutch capacity over 80 ms in the GTR or 130 ms in the other cars.
+For a manual launch, hold **Shift**, tap **E** for first, raise RPM with **W**, then release **Shift**. While moving, hold **Shift** to coast, change gears with **Q** or **E** and match revs yourself. The dashboard shows **CLUTCH IN** while the pedal is down. Releasing it restores clutch capacity over 130 ms in cars.
 
-With the automatic clutch, shifts at speed take about 0.16 seconds in the GTR and 0.26 seconds in the other cars. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
+With the automatic clutch, shifts at speed take about 0.26 seconds in cars. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
 
 Hold **W** in neutral or stay in a manual gear to hear the live rev limiter. When **LIMITER** lights up, Rugir starts skipping individual firings. At `redline_rpm` it cuts all new charges. As RPM falls, a few cylinders resume firing before full power returns at `redline_rpm` minus `crankshaft.limiter_hysteresis_rpm`. Skipped cylinders still compress and pump air. The bounce rate depends on crank inertia, friction and load. This is a shared simulation of limiter behavior, with no factory ECU calibration.
 
 Live mode integrates individual combustion pressure against crank leverage. An angle-based filter feeds this work back into the flywheel, calibrated by each preset's torque envelope. Cutting a cylinder changes both the exhaust and the acceleration. Idle targets are 950 RPM, 1,000 on the Gallardo, 1,200 on the Audi and 1,300 on the motorcycles. The cold governor settles as the engine warms. Dynamic valve timing, port filling, spark maps, idle behavior and hardware resonances are illustrative estimates.
 
-The live model estimates separate throttle volumes on the M3, GTR, LFA and MT-10. It models cam drive slack, piston reversal, bearing loads, mount motion, clutch chatter, gear mesh and torque reversals. The GTR retains its dedicated straight-cut transmission. The observer uses front, mid and rear placements, with the generic V8 as an example of a rear engine. These positions and the moving listener paths are approximations.
+The live model estimates separate throttle volumes on the M3, LFA and MT-10. It models cam drive slack, piston reversal, bearing loads, mount motion, clutch chatter, gear mesh and torque reversals. The observer uses front, mid and rear placements, with the generic V8 as an example of a rear engine. These positions and the moving listener paths are approximations.
 
 Blood renders the simulation and instruments in real time and generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
 

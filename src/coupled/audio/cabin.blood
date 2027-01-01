@@ -60,19 +60,19 @@ test "reversing a cockpit fade preserves filter history and exterior levels" {
 
 test "cockpit switches under load without affecting the car and follows engine selection" {
     provide {std.sys.Host} {
-        let text=std.sys.Fs.read_text("examples/v2/p60.json")?
+        let text=std.sys.Fs.read_text("examples/v2/v8.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let e=s.engines[s.active]
-        let reference=tuned_live(e,.Gtr,voice_for("p60"))
+        let reference=tuned_live(e,.Standard,voice_for("v8"))
         let headers=std.json.decode<Vec<HeaderSpec>>(std.sys.Fs.read_text("examples/live/collectors.json")?)?
-        install_headers(mut reference,e,"p60",headers)
+        install_headers(mut reference,e,"v8",headers)
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         let dry=Vec.filled(LIVE_FRAMES*2,0.0)
         let difference=0.0
         for i in 0..110 {
             let input:i32=if i==0 {12} else {2}
             let view:i32=if i>=90 {1000} else {0}
-            selected_block(mut s,600+view+input,mut pcm)
+            selected_block(mut s,200+view+input,mut pcm)
             let gas=controls(mut reference.road,input,e.redline_rpm)
             live_block(e,mut reference,gas,mut dry)
             assert s.motors[s.active].road.gear==reference.road.gear
@@ -89,6 +89,6 @@ test "cockpit switches under load without affecting the car and follows engine s
         assert s.active==5 && s.motors[5].cabin.mix==1.0
         selected_block(mut s,502,mut pcm)
         assert s.motors[5].cabin.mix<1.0
-        assert s.motors[5].cabin.mix==s.motors[6].cabin.mix
+        assert s.motors[5].cabin.mix==s.motors[2].cabin.mix
     }
 }

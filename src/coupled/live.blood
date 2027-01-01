@@ -40,7 +40,7 @@ fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,firing:1.0,angle:0.0} }
 
 struct LiveEngine {
     turbo:Boost,
-    stats:CycleStats, panel:Instruments, parts:Hardware, cams:Breathing, unit:PowerUnit, stage:Stage, master:Master, cycle:LiveCycle, cabin:Cabin, line:Driveline, whine:GearWhine, road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
+    stats:CycleStats, panel:Instruments, parts:Hardware, cams:Breathing, unit:PowerUnit, stage:Stage, master:Master, cycle:LiveCycle, cabin:Cabin, line:Driveline, road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
     swept:f64, rng:Vec<u64>,
     chambers:Vec<Chamber>, primaries:Vec<AxialCell>, jets:Vec<Eddy>, travel:Vec<Tube>, banks:Vec<LiveBank>, crossover:bool, manifold:f64,
     modes:Vec<HeaderResonance>, forces:Vec<f64>, times:Vec<f64>, budgets:Vec<f64>, weights:Vec<f64>,
@@ -85,7 +85,7 @@ fn tuned_live(e:Engine,vehicle:Vehicle,v:Voice) -> LiveEngine {
     let cycle=reference_cycle(e)
     let unit=power_unit(e,cycle,vehicle)
     let inlet=airbox(e,v)
-    LiveEngine {stats:empty_stats(),panel:instruments(),parts:hardware(e),cams:breathing(e,vehicle),unit:move unit,stage:move stage,master:clean_master(),cycle:move cycle,cabin:new_cabin(v),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),jets:move jets,primaries:move primaries,chambers:move chambers,travel:move travel,banks:move banks,crossover:false,manifold:0.0,shaft:shaft,pipes:setup_pipes(e),
+    LiveEngine {stats:empty_stats(),panel:instruments(),parts:hardware(e),cams:breathing(e,vehicle),unit:move unit,stage:move stage,master:clean_master(),cycle:move cycle,cabin:new_cabin(v),line:quiet_driveline(),road:parked(vehicle),jets:move jets,primaries:move primaries,chambers:move chambers,travel:move travel,banks:move banks,crossover:false,manifold:0.0,shaft:shaft,pipes:setup_pipes(e),
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),
@@ -337,12 +337,10 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             }
             observe_cycle(mut motor.stats,r.angle,delta,torque,dry)
         }
-        let box=gear_whine(mut motor.whine,motor.road)+clutch_vibration(mut motor.line,motor.road)
-        let line=driveline_sound(mut motor.line,motor.road)
-            +road_gears(mut motor.parts,mut motor.line,motor.road)
+        let box=clutch_vibration(mut motor.line,motor.road)
+        let line=road_gears(mut motor.parts,mut motor.line,motor.road)
         let mix=soundstage(mut motor.stage,mut motor.cabin,frame,motor.road,stereo,air,
-            mechanical,box+line-motor.line.diff-motor.line.road,
-            motor.line.diff,motor.line.road)
+            mechanical,box+line-motor.line.diff,motor.line.diff,0.0)
         if motor.stats.probes.len()>0 && motor.stats.frames>48000 {
             let start=motor.stats.probes.len()-6
             detect(mut motor.stats,start-2,mix.0)

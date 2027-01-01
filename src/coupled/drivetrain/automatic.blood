@@ -65,7 +65,7 @@ fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,red
 }
 
 test "automatic shift points follow road speed, gearing, throttle and redline" {
-    let vehicles:Vec<Vehicle>=[.Standard,.Gtr,.M3,.Lfa,.Mt10,.Gallardo,.S1000r,.S1000rr,.S1e2]
+    let vehicles:Vec<Vehicle>=[.Standard,.M3,.Lfa,.Mt10,.Gallardo,.S1000r,.S1000rr,.S1e2]
     for i in 0..vehicles.len() {
         let d=parked(vehicles[i])
         let mode=manual_shifts()
@@ -118,8 +118,8 @@ test "a kickdown waits for enough headroom in the lower gear" {
 
 test "automatic driving launches, accelerates through gears and returns to first on braking" {
     provide {std.sys.Host} {
-        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
-        let d=parked(.Gtr)
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let d=parked(.Standard)
         let bench=power_input(d.vehicle,e.cylinders.len())
         let r=idle()
         let mode=manual_shifts()
@@ -139,20 +139,20 @@ test "automatic driving launches, accelerates through gears and returns to first
 
 test "automatic mode respects the clutch, gear taps, neutral and engine switches" {
     provide {std.sys.Host} {
-        let text=std.sys.Fs.read_text("examples/v2/p60.json")?
+        let text=std.sys.Fs.read_text("examples/v2/v8.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
-        selected_block(mut s,602,mut pcm)
-        assert s.motors[6].road.gear==0
-        selected_block(mut s,111602,mut pcm)
-        assert s.motors[6].road.gear==0 && s.motors[6].cabin.inside
-        assert s.motors[6].road.clutch==.Open
-        for i in 0..5 {selected_block(mut s,100602,mut pcm)}
-        assert s.motors[6].road.gear==1 && !s.motors[6].cabin.inside
-        selected_block(mut s,100612,mut pcm)
-        for i in 0..10 {selected_block(mut s,100602,mut pcm)}
-        assert s.motors[6].road.gear==2
-        selected_block(mut s,100632,mut pcm)
+        selected_block(mut s,202,mut pcm)
+        assert s.motors[2].road.gear==0
+        selected_block(mut s,111202,mut pcm)
+        assert s.motors[2].road.gear==0 && s.motors[2].cabin.inside
+        assert s.motors[2].road.clutch==.Open
+        for i in 0..5 {selected_block(mut s,100202,mut pcm)}
+        assert s.motors[2].road.gear==1 && !s.motors[2].cabin.inside
+        selected_block(mut s,100212,mut pcm)
+        for i in 0..10 {selected_block(mut s,100202,mut pcm)}
+        assert s.motors[2].road.gear==2
+        selected_block(mut s,100232,mut pcm)
         for i in 0..110 {selected_block(mut s,100502,mut pcm)}
         assert s.active==5 && s.motors[5].road.gear==0 && s.gearbox.neutral
         selected_block(mut s,100512,mut pcm)
@@ -194,7 +194,7 @@ test "MT-10 quickshift requires speed and rpm and respects overrides and redline
     assert bike.gear==3 && bike.quick==.Up
     let _neutral=drive_input(mut mode,mut bike,true,30,12000.0,11400.0)
     assert bike.gear==0 && bike.quick==.Off && bike.shift==0.0
-    let car=parked(.Gtr)
+    let car=parked(.Standard)
     car.gear=2
     car.velocity=25.0
     let _car=drive_input(mut mode,mut car,false,12,8200.0,6500.0)

@@ -98,9 +98,7 @@ fn case_sound(mut h:Hardware,d:Drive,cold:f64,impact:f64,torque:f64) -> f64 {
 }
 
 // Quieter helical mesh for road cars and sprocket contact for the bike.
-// GTR uses the separate straight-cut transmission and crown wheel.
 fn road_gears(mut h:Hardware,mut line:Driveline,d:Drive) -> f64 {
-    if d.vehicle==.Gtr {return 0.0}
     let engaged=d.gear>0 && !clutch_open(d) && !between_gears(d)
     let wheel=std.num.max(0.0,d.velocity+d.axle.input)/(2.0*PI*d.radius)
     let load=clamp(std.f64.abs(d.transmitted_nm)/(if motorcycle(d.vehicle) {105.0} else {420.0}),0.0,1.0)

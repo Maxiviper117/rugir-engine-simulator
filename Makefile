@@ -18,7 +18,6 @@ DASH := $(wildcard dashboard/src/*.blood dashboard/src/*.h) dashboard/package.bl
 # Resolve the same preset names for live playback, validation and rendering.
 # Keep the original argument intact for paths containing spaces.
 alias_m3 := s54
-alias_gtr := p60
 alias_lfa := v10
 PRESET = $(or $(alias_$(ENGINE)),$(ENGINE))
 ENGINE_FILE = $(if $(filter %.json,$(ENGINE)),$(ENGINE),examples/v2/$(PRESET).json)
@@ -42,7 +41,7 @@ help:
 	@echo   make verify       Check, test, lint, build CLI and verify baseline
 	@echo   make verify-full  Also check contact physics and coupled drives
 	@echo   make clean        Remove built executables only
-	@echo Engines: i4 v6 v8 lfa v12 m3 gtr mt10 gallardo s1000r s1000rr s1e2 or a v2 JSON path
+	@echo Engines: i4 v6 v8 lfa v12 m3 mt10 gallardo s1000r s1000rr s1e2 or a v2 JSON path
 
 build: cli
 cli: $(CLI)

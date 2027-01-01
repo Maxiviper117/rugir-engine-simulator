@@ -53,7 +53,7 @@ fn breathing(e:Engine,v:Vehicle) -> Breathing {
         trim.push(1.0+0.012*std.f64.sin(e.cylinders[i].id.to_f64()*2.4))
     }
     Breathing {advance:0.0,retard:0.0,in_step:0.0,step:0.0,capacity:clamp(effective/14.0,0.3,1.4),
-        ve:1.0,individual:v==.M3 || v==.Lfa || v==.Gtr || motorcycle(v),
+        ve:1.0,individual:v==.M3 || v==.Lfa || motorcycle(v),
         fixed_cams:v==.S1e2,ports:Vec.filled(n,0.32),correction:move trim}
 }
 

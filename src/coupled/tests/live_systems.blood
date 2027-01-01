@@ -50,13 +50,13 @@ test "crank orders follow a firing harmonic through an RPM ramp" {
 
 test "secondary collectors reject cross-bank groups and decay after a pressure impulse" {
     provide {std.sys.Host} {
-        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
-        let m=start_live(e,.Gtr)
-        let bad=HeaderSpec {engine:"p60",groups:[0,0,1,1,2,2,3,3],secondary_mm:200.0,diameter_mm:40.0}
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let m=start_live(e,.Standard)
+        let bad=HeaderSpec {engine:"v8",groups:[0,0,1,1,2,2,3,3],secondary_mm:200.0,diameter_mm:40.0}
         assert !fit_header(mut m.pipes,e,bad)
         assert m.pipes.header.bank.len()==0
         let headers=std.json.decode<Vec<HeaderSpec>>(std.sys.Fs.read_text("examples/live/collectors.json")?)?
-        install_headers(mut m,e,"p60",headers)
+        install_headers(mut m,e,"v8",headers)
         assert m.pipes.header.bank.len()==4 && m.pipes.header.group.len()==8
         let early=0.0
         let late=0.0

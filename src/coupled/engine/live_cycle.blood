@@ -219,12 +219,12 @@ fn afterfire(mut c:LiveCycle,chance:f64,richness:f64) -> f64 {
 
 test "motoring, pressure release and hot lift use independent energy stores" {
     provide {std.sys.Host} {
-        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
         let c=reference_cycle(e)
         assert c.motored[180]>1000000.0 && c.fired[200]>c.fired[120]
         let r=idle()
         r.rpm=4200.0
-        let d=parked(.Gtr)
+        let d=parked(.Standard)
         d.gear=2
         d.transmitted_nm= -65.0
         c.film=0.9
@@ -235,7 +235,7 @@ test "motoring, pressure release and hot lift use independent energy stores" {
         r.rpm=1400.0
         mixture(mut c,r,d,0.0)
         assert !c.cut
-        let m=start_live(e,.Gtr)
+        let m=start_live(e,.Standard)
         let before=m.travel[0].speed
         m.manifold=1.0
         warm_exhaust(mut m,e)
@@ -365,7 +365,7 @@ test "residual carries the preceding perturbation without creating fuel" {
 
 test "partial cuts track requested torque without starving either alternating bank" {
     provide {std.sys.Host} {
-        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
         let c=reference_cycle(e)
         let seed:u64=2027
         let fired:Vec<f64>=[0.0,0.0]

@@ -22,6 +22,17 @@ fn tyre_force(spin:f64,speed:f64,grip:f64) -> f64 {
     grip*clamp(spin/(0.3+0.047*speed),-1.0,1.0)
 }
 
+struct Driveline {
+    seed:u64, clutch_phase:f64, shudder:HeaderResonance, diff:f64,
+    case_mode:HeaderResonance, lash_mode:HeaderResonance
+}
+
+fn quiet_driveline() -> Driveline {
+    Driveline {seed:7919,clutch_phase:0.0,shudder:header_resonance(72.0,1.6,0.64,1.0/LIVE_RATE),diff:0.0,
+        case_mode:header_resonance(168.0,7.0,1.2,1.0/LIVE_RATE),
+        lash_mode:header_resonance(930.0,9.0,0.32,1.0/LIVE_RATE)}
+}
+
 fn clutch_vibration(mut line:Driveline,d:Drive) -> f64 {
     let work=std.f64.abs(d.axle.slip*d.transmitted_nm)
     let friction=clamp(work/125000.0,0.0,1.0)
@@ -29,22 +40,19 @@ fn clutch_vibration(mut line:Driveline,d:Drive) -> f64 {
     line.clutch_phase+=(21.0+0.16*std.f64.abs(d.axle.slip))/LIVE_RATE
     line.clutch_phase-=std.f64.floor(line.clutch_phase)
     let judder=friction*std.f64.sin(2.0*PI*line.clutch_phase)
-    if d.vehicle!=.Gtr {
-        // Changes in shaft or chain torque excite a low frame thump and a shorter
-        // gearbox resonance as the dogs take up load. Steady torque is quiet.
-        let load=d.transmitted_nm/(if motorcycle(d.vehicle) {165.0} else {650.0})
-        let frame=header_step(mut line.shudder,shake+0.08*judder+0.22*load)
-        return frame+0.035*header_step(mut line.case_mode,load)
-    }
-    header_step(mut line.shudder,shake+0.08*judder)
+    // Changes in shaft or chain torque excite a low frame thump and a shorter
+    // gearbox resonance as the dogs take up load. Steady torque is quiet.
+    let load=d.transmitted_nm/(if motorcycle(d.vehicle) {165.0} else {650.0})
+    let frame=header_step(mut line.shudder,shake+0.08*judder+0.22*load)
+    frame+0.035*header_step(mut line.case_mode,load)
 }
 
 test "driveshaft backlash, tyre saturation and clutch dump produce finite slip" {
     assert shaft_force(still_axle(),0.32)==0.0
     assert tyre_force(8.0,10.0,9000.0)==9000.0
     provide {std.sys.Host} {
-        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
-        let d=parked(.Gtr)
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let d=parked(.Standard)
         let bench=power_input(d.vehicle,e.cylinders.len())
         let r=idle()
         d.gear=1

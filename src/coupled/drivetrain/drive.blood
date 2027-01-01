@@ -1,7 +1,7 @@
 namespace rugir.coupled
 
 @derive(Copy, Eq)
-enum Vehicle { Standard, Lfa, M3, Gtr, Mt10, Gallardo, S1000r, S1000rr, S1e2 }
+enum Vehicle { Standard, Lfa, M3, Mt10, Gallardo, S1000r, S1000rr, S1e2 }
 
 fn motorcycle(v:Vehicle) -> bool {v==.Mt10 || v==.S1000r || v==.S1000rr}
 
@@ -10,7 +10,6 @@ fn idle_rpm(vehicle:Vehicle) -> f64 {if motorcycle(vehicle) {1300.0} else if veh
 // Lexus LFA technical specifications include both a front counter gear
 // and final drive. The default uses F50 overall ratios (manual 1.8).
 fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
-    if vehicle==.Gtr {return gtr_ratio(gear)}
     if vehicle==.S1e2 {
         let box=if gear==1 {28.0/8.0} else if gear==2 {25.0/11.0} else if gear==3 {29.0/17.0}
             else if gear==4 {29.0/22.0} else if gear==5 {26.0/25.0} else if gear==6 {24.0/27.0} else {0.0}
@@ -47,7 +46,7 @@ fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
 }
 
 // The first half of a shift opens the clutch, the second restores its capacity.
-fn clutch_ramp(vehicle:Vehicle) -> f64 {if motorcycle(vehicle) {0.05} else if vehicle==.Gtr {0.08} else {0.13}}
+fn clutch_ramp(vehicle:Vehicle) -> f64 {if motorcycle(vehicle) {0.05} else {0.13}}
 
 @derive(Copy, Eq)
 enum Clutch { Auto, Open, Releasing }
@@ -65,7 +64,7 @@ struct Drive {
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
-    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326, .Mt10 => 0.314, .S1000r => 0.3204, .S1000rr => 0.3204, .Gallardo => 0.324, .S1e2 => 0.315 }
+    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Mt10 => 0.314, .S1000r => 0.3204, .S1000rr => 0.3204, .Gallardo => 0.324, .S1e2 => 0.315 }
     Drive {axle:still_axle(),clutch:.Auto,quick:.Off,assist:vehicle==.Mt10,duration:0.0,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
@@ -232,7 +231,7 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
     let k=if d.clutch==.Open {0.0} else {ratio(d.gear,d.vehicle)/d.radius}
     let sync=d.velocity*k*30.0/PI
     let bike=motorcycle(d.vehicle)
-    let restore=if bike {0.035} else if d.vehicle==.Gtr {0.06} else {0.10}
+    let restore=if bike {0.035} else {0.10}
     let matching=d.quick==.Off && d.clutch==.Auto && d.shift>restore
     let blip=d.quick==.Down && d.shift>0.20*d.duration
     let request=if blip {clamp((sync-r.rpm)/650.0,0.0,1.0)}
@@ -249,7 +248,6 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
         .Gallardo => gallardo_torque(r.rpm)+loss,
         .Lfa => lfa_torque(r.rpm)+loss,
         .M3 => m3_torque(r.rpm)+loss,
-        .Gtr => gtr_torque(r.rpm)+loss,
         .S1000rr => rr_torque(r.rpm)+loss,
         .S1000r => s1000r_torque(r.rpm)+loss,
         .Mt10 => mt10_torque(r.rpm)+loss,
@@ -261,7 +259,7 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
     let governor=(1.0-coast)*loss
     // The MT-10 includes a 75 kg rider on the 212 kg bike.
     let vehicle_mass=match d.vehicle {
-        .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Gtr => 1250.0, .Mt10 => 287.0, .S1000r => 282.0, .S1000rr => 277.0, .Gallardo => 1615.0, .S1e2 => 1090.0
+        .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Mt10 => 287.0, .S1000r => 282.0, .S1000rr => 277.0, .Gallardo => 1615.0, .S1e2 => 1090.0
     }
     // Approximate AWD as one driven axle with the full normal load.
     let traction=vehicle_mass*9.81*1.2
@@ -352,7 +350,7 @@ test "every live preset can hold redline, recover and leave the limiter on lift"
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
-        assert s.engines.len()==12
+        assert s.engines.len()==11
         for i in 0..s.engines.len() {
             let e=s.engines[i]
             let d=parked(s.motors[i].road.vehicle)

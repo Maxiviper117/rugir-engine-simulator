@@ -184,7 +184,7 @@ static int choice_at(POINT point) {
 // has one decimal digit for the zero-based index, including the custom file.
 static const struct { const wchar_t *caption; int extra; } tabs[MAX_ENGINES+2] = {
     {L"",0}, {L"I4",0}, {L"V6",0}, {L"V8",0}, {L"LFA",0},
-    {L"F50",0}, {L"M3",0}, {L"GTR",0}, {L"MT-10",16},
+    {L"F50",0}, {L"M3",0}, {L"",0}, {L"MT-10",16},
     {L"Gallardo",34}, {L"File",0}, {L"S1000R",28}, {L"S1000RR",32}, {L"S1",0}
 };
 
