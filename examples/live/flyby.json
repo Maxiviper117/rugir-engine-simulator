@@ -1,0 +1,12 @@
+{
+  "speed_kmh": 120,
+  "rpm": 6000,
+  "offset_m": 5,
+  "height_m": 1.5,
+  "temperature_c": 20,
+  "spacing_m": 0.18,
+  "headphones": false,
+  "ground": true,
+  "absorption": true,
+  "directional": true
+}

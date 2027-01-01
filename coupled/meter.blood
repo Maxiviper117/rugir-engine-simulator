@@ -54,7 +54,7 @@ test "live meter locates a 400 Hz calibration tone and tracks both channels" {
 }
 
 test "faders isolate the monitor without erasing the dry stems" {
-    let s=open_air()
+    let s=open_air(1)
     let c=new_cabin(base_voice())
     let d=parked(.Standard)
     for i in 0..LIVE_STEMS {s.target[i]=0.0}

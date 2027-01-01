@@ -17,7 +17,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 10 };
+enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 12 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -133,25 +133,59 @@ static volatile LONG pending, gear, kmh, load, drive_state;
 static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
 static int engine_count;
 static volatile LONG requested, current, position, automatic, room;
+static LONG read_state(volatile LONG *p);
+// Bench controls are edited on the UI thread. Publish a frozen copy
+// before the audio thread starts the run. All lengths use centimetres.
+#define PASS_DEFAULTS {120,6000,500,150,20,18,0,1,1,1}
+static volatile LONG fly_settings[]=PASS_DEFAULTS;
+static volatile LONG fly_run[10], fly_remaining;
+int32_t rugir_live_fly(int32_t index) {
+    if (index>=0 && index<10) return read_state(&fly_run[index]);
+    if (index==-1) {
+        if (read_state(&current)!=read_state(&requested))
+            InterlockedExchange(&fly_remaining,0);
+        return read_state(&fly_remaining);
+    }
+    if (index<=-2) {
+        LONG n= -index-1;
+        InterlockedCompareExchange(&fly_remaining,n-1,n);
+    }
+    return 0;
+}
+
 static volatile LONG quick_override[MAX_ENGINES];
-static const RECT choices[] = {
-    {195,396,300,432},{306,396,411,432},{417,396,522,432},{528,396,632,432},
-    {195,492,300,528},{306,492,411,528},{417,492,522,528},{528,492,632,528},
-    {195,444,410,480},{417,444,632,480}
+enum { SOUND_COUNT = 5, SPACE_COUNT = 4 };
+static const struct {
+    RECT bounds;
+    volatile LONG *mode;
+    LONG value;
+    const wchar_t *caption;
+} choices[] = {
+    {{164,396,253,432},&position,0,L"EXTERIOR"},
+    {{259,396,348,432},&position,1,L"COCKPIT"},
+    {{354,396,441,432},&position,2,L"ENGINE"},
+    {{447,396,536,432},&position,3,L"EXHAUST"},
+    {{542,396,632,432},&position,4,L"ENG+EXH"},
+    {{195,492,300,528},&room,0,L"ROAD"},
+    {{306,492,411,528},&room,1,L"TUNNEL"},
+    {{417,492,522,528},&room,2,L"GARAGE"},
+    {{528,492,632,528},&room,3,L"TRACKSIDE"},
+    {{195,444,410,480},&automatic,0,L"MANUAL"},
+    {{417,444,632,480},&automatic,1,L"AUTOMATIC"}
 };
 enum { CHOICES = sizeof(choices)/sizeof(choices[0]) };
 
 static int choice_at(POINT point) {
     for (int i=0; i<CHOICES; ++i)
-        if (PtInRect(&choices[i],point)) return i;
+        if (PtInRect(&choices[i].bounds,point)) return i;
     return -1;
 }
 // Slots stay fixed when a preset file is missing. The packed live input
 // has one decimal digit for the zero-based index, including the custom file.
-static const struct { int key; const wchar_t *caption; int extra; } tabs[MAX_ENGINES+1] = {
-    {0,L"",0}, {'1',L"I4",0}, {'2',L"V6",0}, {'3',L"V8",0}, {'4',L"LFA",0},
-    {'5',L"V12",0}, {'M',L"M3",0}, {'G',L"GTR",0}, {'Y',L"MT-10",16},
-    {'L',L"Gallardo",34}, {'6',L"File",0}
+static const struct { const wchar_t *caption; int extra; } tabs[MAX_ENGINES+2] = {
+    {L"",0}, {L"I4",0}, {L"V6",0}, {L"V8",0}, {L"LFA",0},
+    {L"F50",0}, {L"M3",0}, {L"GTR",0}, {L"MT-10",16},
+    {L"Gallardo",34}, {L"File",0}, {L"S1000R",28}, {L"S1000RR",32}
 };
 
 static RECT tab_rect(int index) {
@@ -356,8 +390,7 @@ static void draw(HDC dest) {
         int slot=engines[i].slot;
         fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,i==active ? orange : track);
         SetTextColor(dc,i==active ? RGB(17,21,25) : white);
-        swprintf(text,64,L"%lc %ls",tabs[slot].key,tabs[slot].caption);
-        DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        DrawTextW(dc,tabs[slot].caption,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
     draw_oval(dc);
     SetWindowOrgEx(dc,0,-52,NULL);
@@ -409,15 +442,13 @@ static void draw(HDC dest) {
     label(dc,28,404,label_font,white,L"C / V   SOUND");
     label(dc,28,452,label_font,white,L"A   SHIFT MODE");
     label(dc,28,500,label_font,white,L"B   SPACE");
-    const wchar_t *captions[CHOICES] = {L"EXTERIOR",engines[active].slot==8 ? L"RIDER" : L"COCKPIT",L"ENGINE",L"EXHAUST",
-        L"ROAD",L"TUNNEL",L"GARAGE",L"TRACKSIDE",L"MANUAL",L"AUTOMATIC"};
-    int modes[] = {read_state(&position),read_state(&room),read_state(&automatic)};
     for (int i=0; i<CHOICES; ++i) {
-        RECT r=choices[i];
-        bool on=modes[i/4]==i%4;
+        RECT r=choices[i].bounds;
+        bool on=read_state(choices[i].mode)==choices[i].value;
+        bool rider=choices[i].mode==&position && choices[i].value==1 && (engines[active].slot==8 || engines[active].slot>=11);
         fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,on ? RGB(80,209,183) : track);
         SetTextColor(dc,on ? RGB(17,21,25) : white);
-        DrawTextW(dc,captions[i],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        DrawTextW(dc,rider ? L"RIDER" : choices[i].caption,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
     fill(dc,28,545,604,1,track);
     label(dc,28,564,label_font,white,L"W   Accelerate       S   Light throttle       Space   Brake       Q / E   Down / Up");
@@ -492,10 +523,7 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         int index=tab_at(point);
         if (index>=0) InterlockedExchange(&requested,index);
         int choice=choice_at(point);
-        if (choice>=0) {
-            volatile LONG *mode=choice<4 ? &position : choice<8 ? &room : &automatic;
-            InterlockedExchange(mode,choice%4);
-        }
+        if (choice>=0) InterlockedExchange(choices[choice].mode,choices[choice].value);
         return 0;
     }
     case WM_MOUSEMOVE:
@@ -539,18 +567,14 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         else if (key=='A' && !(data & (1L<<30))) InterlockedXor(&automatic,1);
         else if (key=='K' && !(data & (1L<<30))) InterlockedXor(&quick_override[read_state(&requested)],1);
         else if (key=='C' && !(data & (1L<<30))) InterlockedExchange(&position,read_state(&position)==1 ? 0 : 1);
-        else if (key=='V' && !(data & (1L<<30))) InterlockedExchange(&position,(read_state(&position)+1)%4);
-        else if (key=='B' && !(data & (1L<<30))) InterlockedExchange(&room,(read_state(&room)+1)%4);
+        else if (key=='V' && !(data & (1L<<30))) InterlockedExchange(&position,(read_state(&position)+1)%SOUND_COUNT);
+        else if (key=='B' && !(data & (1L<<30))) {InterlockedExchange(&fly_remaining,0); InterlockedExchange(&room,(read_state(&room)+1)%SPACE_COUNT);}
         else if ((key=='E' || key=='Q' || key=='N') && !(data & (1L<<30)))
             InterlockedExchange(&pending,key=='E' ? 1 : key=='Q' ? 2 : 3);
         else if ((key==VK_OEM_PLUS || key==VK_ADD) && read_state(&volume)<100)
             InterlockedExchangeAdd(&volume,5);
         else if ((key==VK_OEM_MINUS || key==VK_SUBTRACT) && read_state(&volume)>0)
             InterlockedExchangeAdd(&volume,-5);
-        else {
-            for (int i=0; i<engine_count; ++i)
-                if (tabs[engines[i].slot].key==(int)key) InterlockedExchange(&requested,i);
-        }
         return 0;
     case WM_KEYUP:
         if (key_mask(key)) InterlockedAnd(&keys,~key_mask(key));
@@ -621,6 +645,10 @@ static DWORD WINAPI dashboard(void *unused) {
     return 0;
 }
 
+#ifdef RUGIR_BLOOD_UI
+#include "dashboard.h"
+#endif
+
 void rugir_live_close(void) {
     if (device) {
         waveOutReset(device);
@@ -641,7 +669,7 @@ void rugir_live_close(void) {
 }
 
 void rugir_live_add(uint64_t slot, const uint8_t *name, size_t length, double limit) {
-    if (engine_count>=MAX_ENGINES || slot<1 || slot>MAX_ENGINES) return;
+    if (engine_count>=MAX_ENGINES || slot<1 || slot>=sizeof(tabs)/sizeof(tabs[0])) return;
     int i=engine_count++;
     engines[i].slot=(int)slot;
     engines[i].redline=(int)limit;
@@ -667,8 +695,13 @@ int32_t rugir_live_open(uint64_t initial) {
         }
     }
     prepare_writer();
+#ifdef RUGIR_BLOOD_UI
+    InterlockedExchange(&wide,1);
+    InterlockedExchange(&dash_ready,1);
+#else
     ui = CreateThread(NULL,0,dashboard,NULL,0,NULL);
     if (!ui || WaitForSingleObject(ready,INFINITE)!=WAIT_OBJECT_0 || !panel) goto fail;
+#endif
     return 0;
 fail:
     rugir_live_close();
@@ -676,19 +709,26 @@ fail:
 }
 
 int32_t rugir_live_input(void) {
+#ifdef RUGIR_BLOOD_UI
+    if (read_state(&dash_stop)) return -1;
+#endif
     LONG state = read_state(&keys);
     if (state<0) return -1;
     LONG held=(state & 24) ? 4 : (state & 6) ? 2 : (state & 1);
     LONG engine=read_state(&requested);
+    // Hundred millions carry the high digit of the engine index.
     // Decimal fields shared with selected_block: quickshift override, room, auto, clutch, view, engine, shift, pedal.
     return 10000000*read_state(&quick_override[engine])+1000000*read_state(&room)+100000*read_state(&automatic)+((state & 32) ? 10000 : 0)+1000*read_state(&position)
-        +100*engine+10*InterlockedExchange(&pending,0)+held;
+        +100000000*(engine/10)+100*(engine%10)+10*InterlockedExchange(&pending,0)+held;
 }
 
 int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,
                          double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
     if (count!=SAMPLES || stem_count!=SAMPLES*FADERS || active>=(uint64_t)engine_count) return 1;
+#ifdef RUGIR_BLOOD_UI
+    spec_capture(pcm);
+#endif
     record_audio(pcm,stems);
     static double gain;
     double target = read_state(&volume)*0.01;
@@ -721,6 +761,7 @@ void rugir_live_oval(double x,double y,uint64_t lap) { (void)x; (void)y; (void)l
 void rugir_live_close(void) {}
 int32_t rugir_live_fader(uint64_t index) { (void)index; return 100; }
 void rugir_live_meter(const double *levels,size_t count) { (void)levels; (void)count; }
+int32_t rugir_live_fly(int32_t index) { (void)index; return 0; }
 int32_t rugir_live_panel(const double *v,size_t n) { (void)v; (void)n; return 0; }
 int32_t rugir_live_input(void) { return -1; }
 int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,

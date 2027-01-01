@@ -4,10 +4,12 @@ namespace rugir.coupled
 // pressure so fuel cuts retain compression work. Expansion drives the
 // flywheel while the alternating part also excites crank vibration.
 struct LiveCycle {
+    profile:Vec<f64>,
+    released:Vec<f64>, duration:Vec<f64>, shared:f64,
+    torsion:CrankTrain, peak:Vec<f64>,
     motored:Vec<f64>, fired:Vec<f64>, lever:Vec<f64>,
     firing_error:f64, fuel:Vec<f64>, timing:Vec<f64>, variation:Vec<f64>,
     mean:f64, ripple:f64, twist:f64, natural:f64,
-    cam:HeaderResonance, spring:f64, mesh_order:f64,
     heat:f64, gas:f64, film:f64, deposits:f64, restart:f64, oxygen:f64, cut:bool, cut_progress:f64, flash:Vec<f64>
 }
 
@@ -20,6 +22,7 @@ fn reference_cycle(e:Engine) -> LiveCycle {
     let ambient=e.intake.ambient_pa
     let mass=ambient*swept/(287.0*e.intake.air_temp_k)
     let heat=0.78*mass*e.combustion.fuel_lhv_j_kg/e.combustion.air_fuel_ratio
+    let profile:Vec<f64>=[]
     let cold:Vec<f64>=[]
     let hot:Vec<f64>=[]
     let lever:Vec<f64>=[]
@@ -32,6 +35,7 @@ fn reference_cycle(e:Engine) -> LiveCycle {
         let v=volume(bore,stroke,rod,clearance,angle)
         let scale=std.f64.pow(prev/v,1.32)
         let burn=burned(angle,e.combustion,e.combustion.burn_duration_deg)
+        profile.push(burn)
         pressure*=scale
         added=added*scale+0.32*heat*(burn-fraction)/v
         cold.push(pressure-ambient)
@@ -45,14 +49,11 @@ fn reference_cycle(e:Engine) -> LiveCycle {
     // flywheel. Estimate stiffness from throw length and cylinder count.
     let stiffness=62000.0*(0.08/stroke)*6.0/n.to_f64()
     let natural=clamp(std.f64.sqrt(stiffness/e.crankshaft.inertia_kg_m2),260.0,1100.0)
-    // Estimate an even cam sprocket tooth count from bore and an
-    // 8 mm chain pitch. The cam turns once per 720 crank degrees.
-    let teeth=2.0*std.f64.floor(clamp(PI*bore/0.016,14.0,26.0)+0.5)
-    let cam_hz=clamp(145.0/bore,900.0,3200.0)
-    LiveCycle {motored:move cold,fired:move hot,lever:move lever,
+    LiveCycle {profile:move profile,
+        released:Vec.filled(n,0.0),duration:Vec.filled(n,1.0),shared:0.0,
+        torsion:crank_train(e),peak:Vec.filled(n,0.0),motored:move cold,fired:move hot,lever:move lever,
         firing_error:0.0,fuel:Vec.filled(n,0.22),timing:Vec.filled(n,0.0),flash:Vec.filled(n,0.0),
-        variation:Vec.filled(n,0.0),twist:0.0,natural:natural,spring:0.0,
-        mesh_order:teeth*PI/360.0,cam:header_resonance(cam_hz,3.0,1.0,1.0/LIVE_RATE),
+        variation:Vec.filled(n,0.0),twist:0.0,natural:natural,
         mean:0.0,ripple:0.0,heat:0.0,gas:0.0,film:0.0,deposits:0.0,restart:0.0,oxygen:0.0,cut:false,cut_progress:0.0}
 }
 
@@ -73,6 +74,11 @@ fn allow_firing(mut c:LiveCycle,i:u64,fraction:f64) -> bool {
 fn trap_charge(mut c:LiveCycle,i:u64,power:f64,scatter:f64,mut seed:u64) {
     let variation=0.42*c.variation[i]+0.90*live_noise(mut seed)
     c.variation[i]=variation
+    c.released[i]=0.0
+    // Low-frequency common mixture component plus retained per-cylinder
+    // residuals. Duration scales inversely with the flame-speed perturbation.
+    c.shared+=0.12*(variation-c.shared)
+    c.duration[i]=1.0/clamp(1.0+scatter*(variation+c.shared),0.65,1.35)
     c.fuel[i]=power*clamp(1.0+scatter*variation,0.45,1.55)
     c.timing[i]=clamp(scatter*(11.0*live_noise(mut seed)+8.0*variation),-5.0,5.0)
 }
@@ -92,18 +98,26 @@ fn flex_crank(mut c:LiveCycle,torque:f64,inertia:f64) {
     c.twist+=c.ripple/LIVE_RATE
 }
 
-// Valve spring energy varies with squared lift. Its change excites the
-// cam drive when the lobes load and unload, even on a motored cycle.
-fn cam_drive(mut c:LiveCycle,spring:f64,angle:f64) -> f64 {
-    let impulse=spring-c.spring
-    c.spring=spring
-    let link=std.f64.sin(angle*c.mesh_order)
-    header_step(mut c.cam,impulse*(1.0+0.25*link)+0.004*spring*link)
-}
-
 // Gas temperature scales propagation delay in the low and high bands.
 // Update at control rate, preserving histories and junction admittances.
-fn warm_exhaust(mut motor:LiveEngine) {
+fn segment_temp(t:f64,inlet:f64,mass:f64,d:f64,length:f64,b:Exhaust,p:f64) -> f64 {
+    // Mixed control volume, implicit inlet exchange and wall conductance.
+    let dt=LIVE_FRAMES.to_f64()/LIVE_RATE
+    let rho=p/(rg(1.0)*t)
+    let gas=Prim {y:1.0,rho:rho,u:mass/(dt*rho*area(d)),p:p,c:snd(t,1.0),energy:0.0}
+    let wall=wall_rate_p(gas,d,b.pipe_roughness_m,t+1.0,b.pipe_heat_scale)
+    let loss=wall.energy*dt/(rho*cap(t,1.0))
+    let exchange=mass/(rho*area(d)*length)
+    (t+exchange*inlet+loss*b.pipe_wall_temp_k)/(1.0+exchange+loss)
+}
+
+fn segment_speed(mut tube:Tube,t:f64,p:f64) {
+    let c=snd(t,1.0)
+    retime_pipe(mut tube,tube.speed/c)
+    tube.admittance=tube.cross*rg(1.0)*t/(p*c)
+}
+
+fn warm_exhaust(mut motor:LiveEngine,e:Engine) {
     let wall=motor.cycle.heat
     let gas=motor.cycle.gas
     let target=if motor.unit.start.state==.Running {
@@ -121,8 +135,28 @@ fn warm_exhaust(mut motor:LiveEngine) {
     for i in 0..motor.travel.len() {
         retime_pipe(mut motor.travel[i],scale)
     }
+    let n=e.cylinders.len()
+    let count=motor.banks.len()
     for i in 0..motor.pipes.tubes.len() {
-        retime_pipe(mut motor.pipes.tubes[i],scale)
+        if i<n+count || i>=n+3*count {retime_pipe(mut motor.pipes.tubes[i],scale)}
+    }
+    for i in 0..count {
+        let b=e.exhaust_banks[i]
+        let k=n+count+2*i
+        let p=e.intake.ambient_pa
+        let inlet=b.gas_temp_k*(0.80+0.16*heat+0.10*hot)/0.80
+        motor.banks[i].inlet_temp=inlet
+        let chamber=segment_temp(motor.banks[i].chamber,inlet,motor.banks[i].chamber_in,b.chamber_id,b.chamber_m,b,p)
+        let exit=segment_temp(motor.banks[i].temperature,chamber,motor.banks[i].pipe_in,b.diameter_m,b.length_m-b.start_m-b.chamber_m,b,p)
+        motor.banks[i].chamber_in=0.0
+        motor.banks[i].pipe_in=0.0
+        motor.banks[i].chamber=chamber
+        motor.banks[i].temperature=exit
+        let sound=snd(chamber,1.0)
+        refresh_mode(mut motor.banks[i].radial,3.83171,b.chamber_id,b.chamber_m,sound)
+        refresh_mode(mut motor.banks[i].dipole,1.84118,b.chamber_id,b.chamber_m,sound)
+        segment_speed(mut motor.pipes.tubes[k],chamber,p)
+        segment_speed(mut motor.pipes.tubes[k+1],exit,p)
     }
 }
 
@@ -208,7 +242,7 @@ test "motoring, pressure release and hot lift use independent energy stores" {
         let m=start_live(e,.Gtr)
         let before=m.travel[0].speed
         m.manifold=1.0
-        warm_exhaust(mut m)
+        warm_exhaust(mut m,e)
         assert m.travel[0].speed>before
     }
 }
@@ -373,14 +407,33 @@ test "warm pipes and resonators move together without clearing filter history" {
         m.banks[0].collector.x=0.25
         m.banks[0].collector.v=cold
         m.manifold=1.0
-        for i in 0..60 {warm_exhaust(mut m)}
+        for i in 0..60 {warm_exhaust(mut m,e)}
         assert m.cycle.gas>m.cycle.heat && m.banks[0].collector.omega>cold
         let hot=m.banks[0].collector
         assert hot.x==0.25 && bounded(hot.v/hot.omega,0.99999,1.00001)
         let shorter=m.travel[0].delay.to_f64()+m.travel[0].fraction
         assert bounded(shorter*hot.omega/(delay*cold),0.99999,1.00001)
         m.manifold=0.0
-        for i in 0..120 {warm_exhaust(mut m)}
+        for i in 0..120 {warm_exhaust(mut m,e)}
         assert m.banks[0].collector.omega<hot.omega
+    }
+}
+
+test "burn table integrates to one and chamber temperature responds to inflow" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let c=reference_cycle(e)
+        let sum=0.0
+        for j in 1..361 {
+            let change=c.profile[j]-c.profile[j-1]
+            assert change>=0.0
+            sum+=change
+        }
+        assert std.f64.abs(sum-1.0)<1e-12
+        let b=e.exhaust_banks[0]
+        let t=b.pipe_wall_temp_k
+        let warm=segment_temp(t,t+100.0,0.01,b.chamber_id,b.chamber_m,b,e.intake.ambient_pa)
+        assert warm>t && warm<t+100.0
+        assert std.f64.abs(segment_temp(t,t+100.0,0.0,b.chamber_id,b.chamber_m,b,e.intake.ambient_pa)-t)<1e-8
     }
 }

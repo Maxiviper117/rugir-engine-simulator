@@ -1,0 +1,51 @@
+namespace rugir.coupled
+
+// Enabled only by the CLI pass. Keep each source's native units and
+// channel index. Never sum pressure samples across banks for metering.
+@derive(std.Json)
+struct Probe {name:str,index:u64,samples:u64,mean:f64,rms:f64,peak_abs:f64}
+
+fn meter_probe(mut probes:Vec<Probe>,name:str,index:u64) {
+    probes.push(Probe {name:name.clone(),index:index,samples:0,mean:0.0,rms:0.0,peak_abs:0.0})
+}
+
+fn source_probes(n:u64,banks:u64) -> Vec<Probe> {
+    let p:Vec<Probe>=[]
+    for i in 0..n {
+        meter_probe(mut p,"cylinder_pa",i)
+        meter_probe(mut p,"valve_m2",i)
+        meter_probe(mut p,"exhaust_kg_s",i)
+        meter_probe(mut p,"enthalpy_w",i)
+        meter_probe(mut p,"blowdown_pa",i)
+        meter_probe(mut p,"primary_noise_pa",i)
+        meter_probe(mut p,"return_pa",i)
+        meter_probe(mut p,"residual_fraction",i)
+    }
+    for i in 0..banks {
+        meter_probe(mut p,"collector_pa",i)
+        meter_probe(mut p,"expansion_pa",i)
+        meter_probe(mut p,"jet_pa_at_mic",i)
+        meter_probe(mut p,"entropy_pa",i)
+        meter_probe(mut p,"transverse_pa",i)
+        meter_probe(mut p,"outlet_signal",i)
+        meter_probe(mut p,"vortex_edge_pa",i)
+    }
+    move p
+}
+
+fn sample_probe(mut p:Probe,x:f64) {
+    p.samples+=1
+    p.mean+=x
+    p.rms+=x*x
+    p.peak_abs=std.num.max(p.peak_abs,std.f64.abs(x))
+}
+
+fn probe_report(probes:Vec<Probe>) -> Vec<Probe> {
+    let out=probes.clone()
+    for i in 0..out.len() {
+        let count=std.num.max(1.0,out[i].samples.to_f64())
+        out[i].mean/=count
+        out[i].rms=std.f64.sqrt(out[i].rms/count)
+    }
+    move out
+}

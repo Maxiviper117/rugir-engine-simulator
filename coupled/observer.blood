@@ -16,7 +16,7 @@ fn observer() -> Observer {
 }
 
 fn source_position(v:Vehicle,n:u64) -> f64 {
-    if v==.Mt10 {return 0.15}
+    if motorcycle(v) {return 0.15}
     if v==.Gallardo || n==12 {return -0.95}
     // The generic eight is an illustrative rear-engine installation.
     if v==.Standard && n==8 {return -1.55}

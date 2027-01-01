@@ -1,0 +1,130 @@
+{
+  "schema_version": 2,
+  "duration_s": 9.2,
+  "warmup_s": 0.35,
+  "sample_rate": 48000,
+  "oversample": 2,
+  "output_gain": 0.003,
+  "intake_gain": 0.25,
+  "mechanical_gain": 0.1,
+  "seed": 2026,
+  "timeline": [
+    {
+      "time_s": 0,
+      "rpm": 3258,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 0.6,
+      "rpm": 4408,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 1.6,
+      "rpm": 6421,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 2.6,
+      "rpm": 8529,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.2,
+      "rpm": 9774,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.32,
+      "rpm": 10062,
+      "throttle": 1.0,
+      "fuel_cut": false,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.43,
+      "rpm": 10254,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 3.6,
+      "rpm": 9966,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 4.6,
+      "rpm": 8529,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 5.6,
+      "rpm": 7379,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 6.6,
+      "rpm": 6325,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 7.6,
+      "rpm": 5366,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 8.6,
+      "rpm": 4408,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    },
+    {
+      "time_s": 9.2,
+      "rpm": 3929,
+      "throttle": 0.0,
+      "fuel_cut": true,
+      "load_nm": 0
+    }
+  ],
+  "rpm_mode": "prescribed",
+  "exhaust_solver": "gasdynamics-rk2",
+  "cell_size_m": 0.05,
+  "mass_kg": 1380,
+  "radius_m": 0.3204,
+  "wheels_j": 5.6,
+  "eta": 0.93,
+  "cda": 0.65,
+  "crr": 0.013,
+  "mu": 1.2,
+  "rear_fraction": 0.58,
+  "height_over_wb": 0.18,
+  "overrun": false,
+  "overall_ratio": 0,
+  "plate_tau_s": 0.025,
+  "plate_slew_per_s": 10,
+  "dfco_enter_rpm": 2200,
+  "dfco_resume_rpm": 1650,
+  "dfco_delay_s": 0.06
+}

@@ -73,7 +73,7 @@ test "secondary collectors reject cross-bank groups and decay after a pressure i
 }
 
 test "orbit, barrier and open window produce no sound from speed alone" {
-    let s=open_air()
+    let s=open_air(1)
     let d=parked(.Gallardo)
     d.velocity=67.0
     s.ear.orbit=true

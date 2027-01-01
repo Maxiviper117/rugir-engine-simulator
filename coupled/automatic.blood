@@ -65,7 +65,7 @@ fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,red
 }
 
 test "automatic shift points follow road speed, gearing, throttle and redline" {
-    let vehicles:Vec<Vehicle>=[.Standard,.Gtr,.M3,.Lfa,.Mt10,.Gallardo]
+    let vehicles:Vec<Vehicle>=[.Standard,.Gtr,.M3,.Lfa,.Mt10,.Gallardo,.S1000r,.S1000rr]
     for i in 0..vehicles.len() {
         let d=parked(vehicles[i])
         let mode=manual_shifts()

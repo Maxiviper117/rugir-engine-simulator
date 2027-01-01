@@ -1,0 +1,65 @@
+namespace rugir.coupled
+
+// Crank-synchronous source diagnostics. No feedback to the audio path.
+struct CycleStats {
+    probes:Vec<Probe>, trace:Vec<f64>, frames:u64, started:bool, cycles:u64, work:f64, mean:f64, m2:f64,
+    low:f64, counts:Vec<u64>, power:Vec<f64>
+}
+
+fn empty_stats() -> CycleStats {
+    CycleStats {probes:[],trace:[],frames:0,started:false,cycles:0,work:0.0,mean:0.0,m2:0.0,low:0.0,
+        counts:Vec.filled(144,0),power:Vec.filled(144,0.0)}
+}
+
+fn observe_cycle(mut s:CycleStats,angle:f64,step:f64,torque:f64,signal:f64) {
+    s.frames+=1
+    // Complement of the same 3 kHz low-pass used by the trackside field.
+    s.low+=0.325*(signal-s.low)
+    if s.frames<=48000 {return}
+    if angle<step {
+        if s.started {
+            s.cycles+=1
+            let error=s.work-s.mean
+            s.mean+=error/s.cycles.to_f64()
+            s.m2+=error*(s.work-s.mean)
+        }
+        s.started=true
+        s.work=0.0
+    }
+    if !s.started {return}
+    s.work+=torque*step*PI/180.0
+    let bin=(angle/5.0).to_u64()
+    let high=signal-s.low
+    s.counts[bin]+=1
+    s.power[bin]+=high*high
+}
+
+@derive(std.Json)
+struct CycleReport {
+    sources:Vec<Probe>, dry:Vec<SourceStats>, cycles:u64, mean_closed_work_j:f64, work_cov:f64,
+    high_band_power_5deg:Vec<f64>, samples_5deg:Vec<u64>
+}
+
+fn cycle_report(s:CycleStats,rpm:f64,n:u64) -> str {
+    let power:Vec<f64>=Vec.filled(144,0.0)
+    for i in 0..144 {
+        if s.counts[i]>0 {power[i]=s.power[i]/s.counts[i].to_f64()}
+    }
+    let cv=if s.cycles>1 && std.f64.abs(s.mean)>1e-9 {
+        std.f64.sqrt(s.m2/(s.cycles-1).to_f64())/std.f64.abs(s.mean)
+    } else {0.0}
+    let dry:Vec<SourceStats>=[]
+    for j in 0..3 {dry.push(source_stats(s.trace,j,rpm,n))}
+    std.json.encode(CycleReport {sources:probe_report(s.probes),dry:move dry,cycles:s.cycles,mean_closed_work_j:s.mean,work_cov:cv,
+        high_band_power_5deg:move power,samples_5deg:s.counts.clone()})
+}
+
+test "cycle work integrates two revolutions and ignores warmup" {
+    let s=empty_stats()
+    observe_cycle(mut s,0.0,1.0,80.0,0.0)
+    assert !s.started
+    s.frames=48000
+    for j in 0..1441 {observe_cycle(mut s,(j%720).to_f64(),1.0,1.0,0.0)}
+    assert s.cycles==2 && std.f64.abs(s.mean-4.0*PI)<1e-9 && s.m2==0.0
+    assert s.counts[143]==10 && s.power[0]==0.0
+}

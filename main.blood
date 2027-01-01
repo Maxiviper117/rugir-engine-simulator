@@ -12,14 +12,36 @@ pub fn main() -> u8 fails {std.sys.IoError,std.Malformed,std.json.Bad} {
             std.sys.write_text(args[1],csv)?
             return 0
         }
+        if args.len()>=1 && args[0]=="flyby" {
+            if args.len()!=4 {
+                std.sys.Stdio.eprintln("Usage: rugir flyby ENGINE.json|lfa PASS.json OUT.wav")
+                return 2
+            }
+            let lfa=args[1]=="lfa"
+            let text=std.sys.Fs.read_text(if lfa {"examples/v2/v10.json"} else {args[1]})?
+            let config=std.sys.Fs.read_text(args[2])?
+            let .Some(pass)=rugir.coupled.capture_pass(text,config,lfa) else {
+                std.sys.Stdio.eprintln("Invalid flyby engine or settings. Check RPM against the engine limit.")
+                return 2
+            }
+            let path=args[3]
+            std.sys.write_text("$path.analysis.json",pass.report)?
+            let pcm=pass.pcm
+            let output=wav_header(pcm.len()/2,48000,2,true)
+            for i in 0..pcm.len() {write_sample(mut output,pcm[i],true)}
+            std.sys.Fs.write_atomic(args[3],output.view_of())?
+            return 0
+        }
         if args.len()>=1 && args[0]=="live" {
             if args.len()>3 || (args.len()==3 && (args[1]=="--crossover" || args[2]!="--crossover")) {
-                std.sys.Stdio.eprintln("Usage: rugir live [ENGINE.json|lfa|m3|gtr|mt10|gallardo] [--crossover]")
+                std.sys.Stdio.eprintln("Usage: rugir live [ENGINE.json|lfa|m3|gtr|mt10|gallardo|s1000r|s1000rr] [--crossover]")
                 return 2
             }
             let lfa=args.len()>=2 && args[1]=="lfa"
             let crossover=args.len()>=2 && args[args.len()-1]=="--crossover"
             let path=if args.len()==1 || args[1]=="--crossover" {"examples/v2/v12.json"} else if lfa {"examples/v2/v10.json"} else if args[1]=="m3" {"examples/v2/s54.json"}
+                else if args[1]=="s1000rr" {"examples/v2/s1000rr.json"}
+                else if args[1]=="s1000r" {"examples/v2/s1000r.json"}
                 else if args[1]=="gallardo" {"examples/v2/gallardo.json"}
                 else if args[1]=="gtr" {"examples/v2/p60.json"}
                 else if args[1]=="mt10" || args[1]=="mt-10" {"examples/v2/mt10.json"} else {args[1]}
@@ -30,7 +52,7 @@ pub fn main() -> u8 fails {std.sys.IoError,std.Malformed,std.json.Bad} {
             }
         }
         if args.len()<3 {
-            std.sys.Stdio.write_out("Usage: rugir live [ENGINE.json|lfa|m3|gtr|mt10|gallardo] [--crossover] | rugir validate ENGINE.json RUN.json | rugir render|render-f32 ENGINE.json RUN.json OUT.wav\n")?
+            std.sys.Stdio.write_out("Usage: rugir live [ENGINE.json|lfa|m3|gtr|mt10|gallardo|s1000r|s1000rr] [--crossover] | rugir validate ENGINE.json RUN.json | rugir render|render-f32 ENGINE.json RUN.json OUT.wav\n")?
             return 2
         }
         let command=args[0]

@@ -1,0 +1,84 @@
+namespace rugir.coupled
+
+// Placement only. The same pressure propagation and source weights apply
+// regardless of vehicle identity.
+@derive(std.Json)
+struct Radiation {
+    engine:str, motorcycle:bool, engine_x_m:f64, centre_feed_depth_mm:f64
+}
+
+// A centre-fed duct sees symmetric offsets. Cylinder IDs define ordering
+// within a bank, never physical distances or array indices.
+fn centre_ports(mut inlet:Induction,e:Engine,depth_mm:f64) {
+    for i in 0..e.cylinders.len() {
+        let c=e.cylinders[i]
+        let rank:f64=0.0
+        let count:f64=0.0
+        for j in 0..e.cylinders.len() {
+            if e.cylinders[j].bank!=c.bank {continue}
+            count+=1.0
+            if e.cylinders[j].id<c.id {rank+=1.0}
+        }
+        let offset=std.f64.abs(rank-0.5*(count-1.0))
+        let lateral=offset*e.bore_mm*0.00112
+        let depth=depth_mm*0.001
+        let extra=std.f64.sqrt(depth*depth+lateral*lateral)-depth
+        inlet.port_delay[i]=extra*LIVE_RATE/snd(e.intake.air_temp_k,0.0)
+    }
+}
+
+fn apply_radiation(mut m:LiveEngine,e:Engine,p:Radiation) -> bool {
+    if !bounded(p.engine_x_m,-2.0,2.0) || !bounded(p.centre_feed_depth_mm,0.0,1000.0) {return false}
+    m.stage.ear.engine=p.engine_x_m
+    m.stage.field.bike=p.motorcycle
+    if p.centre_feed_depth_mm>0.0 {centre_ports(mut m.inlet,e,p.centre_feed_depth_mm)}
+    true
+}
+
+test "radiation profile treats each exhaust and centre-fed bank independently" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v6.json")?)?
+        // Unbalanced 1+5 headers with sparse IDs in reverse order.
+        for i in 0..6 {
+            e.cylinders[i].bank=if i==0 {0} else {1}
+            e.cylinders[i].id=500-31*i
+        }
+        let m=start_live(e,.Standard)
+        let p=Radiation {engine:"test",motorcycle:false,engine_x_m:0.9,centre_feed_depth_mm: -1.0}
+        assert !apply_radiation(mut m,e,p)
+        p.centre_feed_depth_mm=100.0
+        assert apply_radiation(mut m,e,p)
+        assert m.inlet.port_delay[0]==0.0 && m.inlet.port_delay[3]==0.0
+        assert m.inlet.port_delay[1]==m.inlet.port_delay[5]
+        assert m.inlet.port_delay[1]>m.inlet.port_delay[2] && m.inlet.port_delay[2]>0.0
+        m.stage.field.outlets[1]=1.0
+        let _initial=trackside(mut m.stage,30.0,0)
+        assert m.stage.field.bass[0]==0.0 && m.stage.field.bass[1]>0.0
+    }
+}
+
+test "all outlet counts preserve the same flight time and per-bank gain" {
+    for banks in 1..5 {
+        let s=open_air(banks)
+        s.field.config.ground=false
+        s.field.config.absorption=false
+        s.field.config.directional=false
+        s.field.config.spacing_m=0.0
+        s.oval.metres=2.0
+        // The last bank alone emits an impulse, exactly opposite the mic.
+        s.field.outlets[banks-1]=1.0
+        let sum:f64=0.0
+        let moment:f64=0.0
+        for i in 0..950 {
+            let y=trackside(mut s,0.0,0)
+            s.field.outlets[banks-1]=0.0
+            s.cursor+=1
+            assert y.0==y.1
+            sum+=y.0
+            moment+=i.to_f64()*y.0
+        }
+        let distance=std.f64.sqrt(25.0+1.19*1.19)
+        assert std.f64.abs(sum-0.65*5.0/distance)<0.000001
+        assert std.f64.abs(moment/sum-distance*LIVE_RATE/343.42)<0.000001
+    }
+}

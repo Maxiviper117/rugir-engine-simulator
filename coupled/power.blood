@@ -14,8 +14,8 @@ fn power_input(v:Vehicle,n:u64) -> PowerUnit {
 
 fn power_unit(e:Engine,c:LiveCycle,v:Vehicle) -> PowerUnit {
     // Mean indicated torque for one full, untrimmed charge, integrated
-    // over 720 degrees. Allow for typical port ram filling (+8.5%)
-    // in the rated torque maps. Retain compression efficiency.
+    // over 720 degrees. Valve flow now sets trapped mass, so avoid
+    // counting an additional nominal ram charge in the reference.
     let sum=0.0
     for i in 0..361 {
         if i.to_f64()<180.0+e.exhaust_valve.open_deg {sum+=c.fired[i]*c.lever[i]}
@@ -24,7 +24,7 @@ fn power_unit(e:Engine,c:LiveCycle,v:Vehicle) -> PowerUnit {
     let efficiency=(1.0-std.f64.pow(e.compression_ratio,-0.32))/(1.0-std.f64.pow(11.0,-0.32))
     let p=power_input(v,e.cylinders.len())
     p.coupled=true
-    p.calibration=efficiency/(1.085*std.num.max(0.01,nominal))
+    p.calibration=efficiency/std.num.max(0.01,nominal)
     move p
 }
 
@@ -40,7 +40,7 @@ fn crank_work(mut p:PowerUnit,torque:f64,delta:f64) {
 // Positions move continuously, including when crossing valve events.
 struct Breathing {
     advance:f64, retard:f64, in_step:f64, step:f64, capacity:f64, ve:f64,
-    individual:bool, ports:Vec<f64>, correction:Vec<f64>, scavenged:Vec<f64>
+    individual:bool, ports:Vec<f64>, correction:Vec<f64>
 }
 
 fn breathing(e:Engine,v:Vehicle) -> Breathing {
@@ -53,8 +53,8 @@ fn breathing(e:Engine,v:Vehicle) -> Breathing {
         trim.push(1.0+0.012*std.f64.sin(e.cylinders[i].id.to_f64()*2.4))
     }
     Breathing {advance:0.0,retard:0.0,in_step:0.0,step:0.0,capacity:clamp(effective/14.0,0.3,1.4),
-        ve:1.0,individual:v==.M3 || v==.Lfa || v==.Gtr || v==.Mt10,
-        ports:Vec.filled(n,0.32),correction:move trim,scavenged:Vec.filled(n,0.0)}
+        ve:1.0,individual:v==.M3 || v==.Lfa || v==.Gtr || motorcycle(v),
+        ports:Vec.filled(n,0.32),correction:move trim}
 }
 
 fn move_cams(mut b:Breathing,r:Rev,e:Engine) {

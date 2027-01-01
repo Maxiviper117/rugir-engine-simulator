@@ -4,13 +4,19 @@
 
 The Windows host sends controls to Blood every 480 stereo frames. Blood preallocates each engine and renders at 48 kHz. Changing engines crossfades both the processed outputs and the seven stereo stem pairs.
 
-1. **Cylinder pressure and exhaust.** A one-degree pressure table separates compression work from heat release. Interpolation preserves fractional ignition timing. Each cylinder retains some variation from its preceding firing. Pressure at exhaust opening, backpressure and the returning primary wave shape the outgoing pulse. The brake torque curve sets mean engine speed. Fluctuating cylinder torque excites a damped crankshaft mode that changes the spacing of firing pulses.
+1. **Cylinder pressure and exhaust.** Each cylinder stores mass, fresh charge and internal energy continuously. Slider-crank geometry gives volume. A Wiebe table sets the fraction burned and a first-law update includes compression work, fuel energy, enthalpy exchange and wall heat. The signed mass flow at the valve drives the primary and the acoustic delay line. Cylinder pressure excites the crank and block. The existing brake torque curves still scale drivetrain response.
 2. **Heat and overrun.** Gas heats and cools faster than the pipe walls. Both change wave travel time and the collector and silencer resonances. Above 2,350 RPM, a closed throttle and back-driven crank taper fuel to zero over 360 ms. Reopening the throttle, dropping below 1,650 RPM, pressing the clutch or selecting neutral restores fuel over up to 85 ms. Pumping loss depends on displacement and speed. On a hot lift, oxygen and residual fuel can produce an initial crackle followed by smaller bursts in the firing cylinder's bank. They stop when the fuel runs out and add no shaft torque.
 3. **Induction.** A throttle orifice fills the plenum against four-stroke air demand. Each open valve samples reflected pressure in its runner. This changes the next trapped charge. The intake mix combines local pulses with delayed arrivals at the airbox, using runner length and estimated port spacing. The plenum resonance depends on volume and throttle diameter. This live approximation is independent of the offline runner bench.
-4. **Mechanics and shifting.** Pressure loads and valve-seat impacts excite the engine's structural modes. Valve spring motion drives a timing-chain resonance with an estimated sprocket size. The two-mass driveline models clutch slip, shaft windup, lash and tyre grip. Torque changes excite the transmission case. The GTR's mesh follows shaft speed and the crown wheel follows tyre speed.
+4. **Mechanics and shifting.** Pressure loads and valve-seat impacts excite the engine's structural modes. Changes in valve spring load excite the cam drive. When the chain goes slack, individual links can strike the guide at intervals set by the estimated sprocket size. Piston reversal briefly excites the bore, with stronger impacts when cold. Guide clearance and skirt roughness vary independently of the combustion model. The two-mass driveline models clutch slip, shaft windup, lash and tyre grip. Torque changes excite the transmission case. The GTR's mesh follows shaft speed and the crown wheel follows tyre speed.
 
-5. **Listening position.** Cockpit resonances and filtered stereo exhaust approximate the interior. The MT-10 rider view emphasizes the low intake pulse, reduces the midrange around 240 Hz and softens the rear exhaust. All views omit wind noise. The Road fader controls tyre slip and the GTR's driveline vibration. Engine and exhaust views emphasize near-field sources. Tunnel mode blends early wall reflections with a four-path feedback network. The early delays change slightly with distance driven. Short all-pass filters scatter each return, and longer paths absorb more treble. Garage mode uses two shorter, fixed reflections. Trackside places a fixed listener 5 m outside the near straight of a 1.5 km oval. A moving fractional delay gives a Doppler shift and pans the car past the listener. The environment fader blends the trackside sound with the direct signal.
+5. **Listening position.** Cockpit resonances and filtered stereo exhaust approximate the interior. The MT-10 rider view emphasizes the low intake pulse, reduces the midrange around 240 Hz and softens the rear exhaust. All views omit wind noise. The Road fader controls tyre slip and the GTR's driveline vibration. Engine and exhaust views emphasize near-field sources. Tunnel mode blends early wall reflections with a four-path feedback network. The early delays change slightly with distance driven. Short all-pass filters scatter each return, and longer paths absorb more treble. Garage mode uses two shorter, fixed reflections. Trackside places a fixed listener 5 m outside the near straight of a 1.5 km oval. Each exhaust bank, the intake, block, transmission, final drive and tyre signal travel independently to both microphones. The environment fader blends the trackside sound with the direct signal.
 6. **Output.** A 12 Hz DC blocker precedes a stereo-linked peak limiter with a 0.94 sample ceiling and a 65 ms release. Only the nonlinear output stage runs at 2× with linear interpolation and a three-tap decimation filter. Metering uses a 24-band mono filter bank and stereo peak and RMS envelopes. Queue depth excludes downstream device latency. An underrun means a previously running queue was observed empty.
+
+## Combined engine and exhaust
+
+Select **ENG+EXH** in the Sound row or cycle to it with **V**. The mix takes half of the Engine view and half of the Exhaust view before room effects and output protection. The two exhaust channels stay separate. The weights fade smoothly when you change views and carry over when you switch engines.
+
+The **Exhaust**, **Intake** and **Mechanical** faders still adjust their individual sources. The recorded master includes the blend. The dry stems retain their original levels.
 
 ## Quickshifter
 
@@ -22,7 +28,84 @@ A larger ratio change or heavier transmitted torque takes longer. Higher RPM sho
 
 Press **B** until **Trackside** is selected. Select automatic shifting with **A** and hold **W**. The orange dot follows the car and the green line marks the listener at the start/finish line. The car begins 48 m before its first crossing. A lap counts after each full 1.5 km beyond that crossing.
 
-Two 450 m straights join two 300 m semicircular turns, each about 95.5 m in radius. Speed determines distance along the circuit. The bends affect sound and position only, with no steering or cornering speed limit. The car passes left to right on the near straight and returns right to left on the far side. Distance attenuation is gentler at long range to keep the car audible. Changing engines preserves lap position and the delayed signal. Selecting another space pauses oval progress until you return.
+Two 450 m straights join two 300 m semicircular turns, each about 95.5 m in radius. Speed determines distance along the circuit. The bends affect sound and position only, with no steering or cornering speed limit. The car passes left to right on the near straight and returns right to left on the far side. Pressure falls as 1/r with a 5 m gain reference. Changing engines preserves lap position and the delayed signal. Selecting another space pauses oval progress until you return.
+
+## Source profiles
+
+Trackside and Flyby use the same propagation model for every v2 engine. Each occupied exhaust bank has an independent outlet, filter state, direct path and reflected path to each microphone. Bank `pan` sets the lateral outlet location in units of 0.58 m. Cylinder IDs only determine ordering within a bank. Firing angles still come from the engine file.
+
+[radiation.json](../examples/live/radiation.json) accepts an optional array of geometry entries. It defaults to empty. Supply the preset file stem or `custom:` followed by the exact custom engine name. The first match wins. Restart after editing.
+
+```json
+[{"engine":"custom:My V6","motorcycle":false,"engine_x_m":0.9,"centre_feed_depth_mm":100}]
+```
+
+`motorcycle` selects compact source placement. `engine_x_m` measures distance forward from vehicle centre. A positive `centre_feed_depth_mm` specifies the perpendicular distance from the centre inlet to the row of ports. The additional path to each port follows from its lateral position, using an estimated port pitch of 1.12 times bore. Zero keeps the default end-fed intake. Source geometry cannot specify gain, shielding or resonant filters.
+
+## Controlled flybys
+
+The **Flyby** tab in the Blood dashboard runs a straight pass for the selected engine. The first sound takes time to arrive. The chassis crosses the mic line 3.5 s after launch. The remaining 3 s capture the departure. The road speed and crank speed are prescribed independently of the gearbox. Sixth gear is the drivetrain sound setting. The run bypasses normal driving inputs and uses unity faders. Use the CLI for deterministic comparisons from a cold DSP state. Repeated dashboard passes reuse the warm engine.
+
+| Setting | Range | Default |
+| --- | --- | --- |
+| Speed | 20 to 360 km/h | 120 km/h |
+| RPM | 1,000 to engine redline | 6,000 or redline |
+| Mic distance | 2 to 30 m | 5 m |
+| Mic height | 0.2 to 4 m | 1.5 m |
+| Temperature | -20 to 45 degrees C | 20 degrees C |
+| Mic spacing | 0 to 40 cm | 18 cm |
+
+The dashboard shows centimetres. The JSON uses metres. Zero spacing gives mono. Headphones enables a frequency-dependent shadow on the far ear. Try 16 to 18 cm spacing for headphones. Asphalt reflection, atmospheric absorption and directivity can be toggled independently. These settings apply to the controlled pass. The oval uses the default acoustics. Neither mode adds wind.
+
+The renderer deposits each pressure sample at its emission time plus its path length divided by the speed of sound. It interpolates geometry over 16 samples, writes four fractional-delay taps and compensates for changing arrival density. A mirrored source below ground models the reflected path. Three bands approximate directionality, air loss, shielding and asphalt reflection.
+
+## Live physics and measurement
+
+The same model runs for library engines and custom v2 engines. The offline gas solver and isolated runner bench keep their own integration schemes.
+
+- **Mass transport.** Three axial control volumes in each primary carry gas mass, advected momentum, composition, enthalpy and turbulent kinetic energy. Wall heat and turbulent dissipation affect the gas temperature. A linear compliance and outgoing impedance determine displacement between cells. The pressure wave still travels in a separate, faster acoustic line. Reverse flow exchanges gas with the primary, using the collector as a reservoir. Collector, chamber and tailpipe bulk transport remains forward only.
+- **Turbulence.** The throttle, intake ports and exhaust regions retain specific turbulent kinetic energy k in J/kg. Wall production uses the smooth-pipe equilibrium intensity 0.16 Re^(-1/8) with a transition between 2300 and 4000. Dissipation follows 0.09^(3/4) k^(3/2)/L with a nominal duct scale of 0.07 diameters. The energy decays when flow stops. A closed intake valve blocks that port's source while its turbulence decays.
+- **Mixing.** Valve and chamber expansions convert lost mean kinetic energy into turbulence. Each collector receives the mass-weighted velocity variance of incoming streams. The chamber core exchanges turbulent energy with a stagnant annular pocket. Expansion noise enters the chamber waveguide. Each bank has separate inventories and random states. The optional crossover couples low-frequency pressure only.
+- **Radiation.** Independent seeded bands represent scales D, D/4 and D/16 with relative variance proportional to length to the two-thirds power. The nominal outer frequency is 0.2 times speed divided by diameter. Three round jet zones cover the first 12 outlet diameters with an assumed radial spread of 0.1 per axial metre. They entrain stationary ambient gas and conserve steady axial momentum at constant density. The pressure estimate uses fluctuating stress and Mach number squared. Vehicle speed never drives wind noise.
+- **Gas exchange.** The chamber shares the offline temperature-dependent gas property polynomials. The fast nozzle uses a frozen heat capacity ratio of 4/3 and caps flow at choking. A bracketed solve matches valve mass flow to the primary impedance plus the incoming pressure wave at every open sample. Both valves can flow in either direction. A numerical guard limits total gas exchange to 15% of cylinder mass in a single sample. The intake remains a lumped plenum and port model. Retained product gas dilutes the next burn. Trapped fresh air limits energy release during enrichment. Fuel trims, spark timing, charge variation and the configured burn RPM exponent affect the cycle.
+- **Flow-induced sound.** Valve shear and wall friction excite the primary. Stream mixing excites the collector. Each bank convects a history of velocity and enthalpy contrast over the chamber length. A downstream edge converts vortices and density fluctuations to pressure at the contraction. These estimates use a compact source approximation. The entropy source uses relative enthalpy as a constant-pressure approximation to normalized entropy.
+- **Higher duct modes.** Two damped oscillators approximate the first diametral and first radial resonances in an expansion. Their frequencies combine the first axial half-wave and the rigid circular duct roots 1.84118 and 3.83171. Chamber temperature changes their frequencies. The incoming wave excites the radial mode and asymmetric edge flow excites the diametral mode. Equal diameters disable expansion coupling. Modes near Nyquist fade out. This approximation does not resolve a full spatial modal scattering matrix.
+- **Propagation.** A conservative split flux steepens the outgoing wave, limiting its travel correction to one sample per segment. A mixed gas volume in each chamber and tailpipe exchanges heat with its wall and receives mass from the preceding section. The wall coefficient comes from the gas solver. The bulk thermal model still drives low-frequency travel. Ground reflection assumes 5 mm RMS surface relief and attenuates the coherent image by frequency and incidence angle. Lost energy is not redistributed to diffuse rays.
+- **Structure.** Equal inertias in cylinder ID order approximate the crank layout. The steel shaft diameter is half the bore. A slider-crank approximation estimates side thrust from gas force and piston acceleration. Inelastic skirt contact uses a radial clearance of 0.025% of bore and an equivalent aluminium piston thickness of 30% of bore. These estimates can be wrong for a particular engine.
+
+The distinction between periodic and fluctuating sound follows [Pieren et al.](https://www.mdpi.com/2076-3417/6/1/5). [SAE 2008-01-0404](https://saemobilus.sae.org/papers/flow-noise-level-prediction-methods-exhaust-system-tailpipe-noise-2008-01-0404) motivates treating flow and muffler geometry separately. The [pipe intensity correlation](https://help.altair.com/2023/hwcfdsolvers/acusolve/topics/acusolve/training_manual/inlet_turb_params_r.htm) is an approximation when applied to pulsating valve flow.
+
+The [pulsating pipe experiments](https://www.jstage.jst.go.jp/article/jsme1958/28/246/28_246_2915/_article/-char/en) motivate evolving turbulent energy over time. The model uses a [mixing-length dissipation relationship](https://doc.openfoam.com/2312/tools/processing/numerics/fvoptions/sources/rtm/atmBuoyancyTurbSource/). Jet spread, mixing lengths and conversion of mixing losses into turbulence are engineering estimates. The live primary uses a reduced pressure and advection model. It does not solve the offline nonlinear characteristic or propagate reverse bulk flow through the full exhaust. Its cylinder pressure and work should be checked against offline cases.
+
+### Controlled pass measurements
+
+The CLI writes `OUT.wav.analysis.json` alongside each controlled flyby. After one second it starts at the next 720° boundary. `mean_closed_work_j` integrates closed-valve gas torque over complete cycles, before driveline losses. `work_cov` is sample standard deviation divided by absolute mean. It returns zero for insufficient cycles or near-zero mean. The 144 five-degree bins in `high_band_power_5deg` measure intake plus mono exhaust above an approximate 3 kHz crossover before track propagation and limiting. They include the final partial cycle. Use `samples_5deg` to identify empty bins. Power is in internal signal units. Absolute acoustic calibration would require measured geometry and calibrated instrumentation.
+
+The `sources` array contains one row per physical measurement, starting after a one-second warmup. `index` is the zero-based cylinder or bank position in the engine JSON. Each row contains the sample count, arithmetic mean, RMS and absolute peak. Pressure values are in pascals. `cylinder_pa` is absolute. Acoustic pressures are signed perturbations. `outlet_signal` uses internal signal units. No gain normalization or environment processing enters these measurements.
+
+| Scope | Measurements |
+|---|---|
+| Cylinder | Absolute pressure, effective exhaust valve area, signed mass and enthalpy flow, outgoing valve pressure, primary turbulence, returning pressure and residual fraction |
+| Bank | Collector, expansion, jet at the reference microphone, entropy, transverse modes, outlet signal and vortex-edge interaction |
+
+The source rows describe local excitation. Reflections and nonlinear propagation make them unsuitable for adding directly to recover the final waveform.
+
+The CLI also reports a `dry` array for exhaust, intake and mechanical sources. Exhaust uses the average of the two near-field channels. These measurements precede environmental propagation, faders and limiting. The CLI buffers samples for analysis after rendering. Live playback skips that buffer and the angular FFT.
+
+| Field | Interpretation |
+|---|---|
+| `cycles` | Complete 720-degree cycles after warmup |
+| `power_4_8khz` | Mean square in the nominal 4-8 kHz band after resampling to uniform crank angle |
+| `synchronous_fraction` | Power of the phase-aligned mean waveform divided by total band power |
+| `residual_firing_coherence_squared` | Weighted mean squared coherence of residual spectrum pairs separated by the cylinder count in cycle orders. Weights are products of the paired residual powers. |
+
+The residual subtracts the ensemble mean at each angular frequency. It includes cycle variation and timing errors as well as turbulence. Zero energy or fewer than three cycles give zero residual coherence. Finite samples introduce positive bias. Compare passes with similar cycle counts. For uneven firing, the nominal rate captures only one of the possible modulation frequencies. A microphone envelope score and these dry statistics measure different quantities.
+
+## Validation discipline
+
+Choose the engine geometry, load, speed, microphone placement and weather independently of the sound being evaluated. The default pass is a synthetic benchmark with independently prescribed RPM and road speed. Use measured conditions for a real test. Freeze inputs and model parameters before listening. Compare raw levels only with calibrated microphone data. Report errors in order frequencies, timing, spectral balance and level changes. Keep recordings outside Rugir.
+
+The earlier RR recording informed an experimental sound profile and microphone setup. That comparison cannot validate the model independently. Those overrides have been removed. Use fresh recordings for blind evaluation. The live renderer still uses approximate source weights, empirical flow noise, simplified thermal and combustion models and estimated geometry. Agreement with one clip cannot establish physical accuracy.
 
 ## Tuning
 

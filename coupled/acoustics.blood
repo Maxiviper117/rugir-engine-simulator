@@ -28,6 +28,19 @@ fn sample_delay(buffer: Vec<f64>, at: u64, index: u64, t: Tube) -> f64 {
     t.gain*(buffer[first]*(1.0-t.fraction)+buffer[second]*t.fraction)
 }
 
+// Retarded-time simple wave. Split the quadratic flux by propagation
+// direction and extend it linearly at Courant 1 to keep the step monotone.
+fn wave_flux(p:f64,k:f64) -> f64 {
+    if p*k<=1.0 {return 0.5*k*p*p}
+    p-0.5/k
+}
+
+fn steepen(past:f64,p:f64,future:f64,k:f64) -> f64 {
+    let incoming=wave_flux(std.num.max(0.0,future),k)-wave_flux(std.num.max(0.0,-past),k)
+    let outgoing=if p>=0.0 {wave_flux(p,k)} else {-wave_flux(-p,k)}
+    p-outgoing+incoming
+}
+
 fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate)}
 
 // Plane-wave scattering: pressure is continuous at a junction, and the
@@ -113,6 +126,13 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         let t=a.tubes[i]
         a.in_f[i]=sample_delay(a.forward,at,i,t)
         a.in_b[i]=sample_delay(a.backward,at,i,t)
+        if a.header.active && t.delay>=2 {
+            // beta/(rho*c^2) = (gamma+1)/(2 gamma p0), gamma ~ 1.32.
+            let k=0.879*(t.delay.to_f64()+t.fraction)/e.intake.ambient_pa
+            let past=sample_delay(a.forward,(at+SLOTS-1)%SLOTS,i,t)
+            let future=sample_delay(a.forward,(at+1)%SLOTS,i,t)
+            a.in_f[i]=steepen(past,a.in_f[i],future,k)
+        }
     }
     for i in 0..m {
         let j=n+i
@@ -170,7 +190,7 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         connect_pair(mut a,j,k,at)
         connect_pair(mut a,k,k+1,at)
         let incident=a.in_f[k+1]
-        let resp=mouth(incident,a.radiation_lp[i],a.radiation_dc[i],0.5*b.outlet_diameter_m,a.tubes[j].speed,detail_rate,b.microphone_distance_m,e.intake.air_temp_k)
+        let resp=mouth(incident,a.radiation_lp[i],a.radiation_dc[i],0.5*b.outlet_diameter_m,a.tubes[k+1].speed,detail_rate,b.microphone_distance_m,e.intake.air_temp_k)
         a.radiation_dc[i]=a.radiation_lp[i]
         a.radiation_lp[i]=resp.state
         a.backward[(k+1)*SLOTS+at]=resp.reflected
@@ -246,4 +266,15 @@ test "causal radiation has passive reflection and negative DC limit" {
         power+=a.reflected*a.reflected
     }
     assert std.f64.abs(sum+1.0)<1e-9 && power<1.0
+}
+
+test "simple wave moves compression earlier and conserves integrated pressure" {
+    for i in 1..5 {
+        let p=i.to_f64()
+        let early=steepen(0.0,0.0,p,0.6)
+        let centre=steepen(0.0,p,0.0,0.6)
+        assert early>0.0 && centre>0.0 && std.f64.abs(early+centre-p)<1e-10
+        assert steepen(-p,0.0,0.0,0.6)== -early
+        assert steepen(p,p,p,0.6)==p
+    }
 }

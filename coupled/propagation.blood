@@ -1,0 +1,145 @@
+namespace rugir.coupled
+
+// Propagate forwards in time. Each emitted sample arrives at te + range(te)/c.
+// This avoids iterating a receiver-time root solve even when the vehicle shifts.
+// The two output rings hold pressure already in flight, shared by all emitters.
+@derive(Copy,std.Json)
+struct PassSettings {
+    speed_kmh:f64, rpm:f64, offset_m:f64, height_m:f64, temperature_c:f64,
+    spacing_m:f64, headphones:bool, ground:bool, absorption:bool, directional:bool
+}
+
+fn default_pass() -> PassSettings {
+    PassSettings {speed_kmh:120.0,rpm:6000.0,offset_m:5.0,height_m:1.5,temperature_c:20.0,
+        spacing_m:0.18,headphones:false,ground:true,absorption:true,directional:true}
+}
+
+@derive(Copy)
+struct Ray {
+    delay:f64, slope:f64, low:f64, mid:f64, high:f64, dl:f64, dm:f64, dh:f64
+}
+
+fn quiet_ray() -> Ray {
+    Ray {delay:0.0,slope:0.0,low:0.0,mid:0.0,high:0.0,dl:0.0,dm:0.0,dh:0.0}
+}
+
+struct Field {
+    weights:Vec<f64>,
+    outlets:Vec<f64>, lateral:Vec<f64>, banks:u64,
+    config:PassSettings, arrivals:Vec<f64>, rays:Vec<Ray>, bass:Vec<f64>, body:Vec<f64>,
+    bike:bool, ready:bool, running:bool
+}
+
+fn free_field(banks:u64) -> Field {
+    // One independent outlet per bank, plus intake, block, gearbox,
+    // final drive and tyres. Four paths per emitter (two ears, two routes).
+    let emitters=banks+5
+    Field {weights:[0.65,1.65,0.85,0.42,0.42,0.42],
+        outlets:Vec.filled(banks,0.0),lateral:Vec.filled(banks,0.0),banks:banks,config:default_pass(),
+        arrivals:Vec.filled(2*HISTORY,0.0),rays:Vec.filled(emitters*4,quiet_ray()),
+        bass:Vec.filled(emitters,0.0),body:Vec.filled(emitters,0.0),bike:false,ready:false,running:false}
+}
+
+// Coordinates are relative to the chassis centre.
+fn ray_target(c:PassSettings,bike:bool,lateral:f64,engine:f64,i:u64,ear:u64,image:bool,
+    pos:(f64,f64),axis:(f64,f64)) -> Ray {
+    let pipe=i==0
+    let along=if pipe {if bike {-0.82} else {-2.0}}
+        else if i==2 {engine+0.28} else if i==3 {engine}
+        else if i==4 {engine-0.32} else if bike {-0.68} else {-1.29}
+    let height=if pipe {if bike {0.51} else {0.31}} else if i==2 {0.85}
+        else if i==3 {0.55} else if i==6 {0.06} else {0.32}
+    let sign:f64=if ear==0 {-1.0} else {1.0}
+    let x=pos.0+axis.0*along-axis.1*lateral-sign*c.spacing_m*0.5
+    let y=pos.1+axis.1*along+axis.0*lateral
+    let z=if image {c.height_m+height} else {c.height_m-height}
+    let r=std.f64.sqrt(x*x+y*y+z*z)
+    let front= -(x*axis.0+y*axis.1)/r
+    let facing=if pipe {0.5-0.5*front} else if i==2 {0.5+0.5*front}
+        else {1.0-0.48*front*front}
+    let beam=if c.directional {facing} else {1.0}
+    let shadow=if c.headphones && c.spacing_m>0.0 {clamp(-sign*x/r,0.0,1.0)} else {0.0}
+    // Three-band approximations, not measured polar or asphalt responses.
+    let air=if c.absorption {r} else {0.0}
+    let gain=OFFSET_M/r
+    // Gaussian RMS surface relief (5 mm assumption). The path error
+    // doubles on reflection. Only the coherent image reaches this ray.
+    let spread=if image {2.0*PI*0.010*z/(r*(331.3+0.606*c.temperature_c))} else {0.0}
+    let exponent= -0.5*spread*spread
+    let ray=quiet_ray()
+    ray.delay=r*LIVE_RATE/(331.3+0.606*c.temperature_c)
+    ray.low=gain*std.f64.exp(exponent*375.0*375.0)*(0.78+0.22*beam)*(if image {0.64} else {1.0})/(1.0+0.0002*air)
+    ray.mid=gain*std.f64.exp(exponent*1500.0*1500.0)*(0.32+0.68*beam)*(if image {0.46} else {1.0})*(1.0-0.18*shadow)/(1.0+0.0012*air)
+    ray.high=gain*std.f64.exp(exponent*6000.0*6000.0)*(0.08+0.92*beam*beam)*(if image {0.24} else {1.0})*(1.0-0.68*shadow)/(1.0+0.006*air)
+    ray
+}
+
+const SEGMENT:u64=16
+
+fn aim(mut f:Field,engine:f64,metres:f64,speed:f64) {
+    let m=if f.ready {metres+speed*SEGMENT.to_f64()/LIVE_RATE} else {metres}
+    let p=if f.running {(m,f.config.offset_m)} else {oval_position(m)}
+    let q=if f.running {(m+0.01,f.config.offset_m)} else {oval_position(m+0.01)}
+    let axis=((q.0-p.0)*100.0,(q.1-p.1)*100.0)
+    let step=1.0/SEGMENT.to_f64()
+    for k in 0..((f.banks+5)*4) {
+        let slot=k/4
+        let lateral=if slot<f.banks {f.lateral[slot]} else {0.0}
+        let kind=if slot<f.banks {0} else {slot-f.banks+2}
+        let target=ray_target(f.config,f.bike,lateral,engine,kind,k%2,k%4>=2,p,axis)
+        let a=if f.ready {f.rays[k]} else {target}
+        a.slope=(target.delay-a.delay)*step
+        a.dl=(target.low-a.low)*step
+        a.dm=(target.mid-a.mid)*step
+        a.dh=(target.high-a.high)*step
+        f.rays[k]=a
+    }
+    f.ready=true
+}
+
+// Four-point Lagrange fractional delay, transposed for emission-time writes.
+// d(arrival)/d(emission) compensates for the changing density of arrivals.
+fn deposit(mut ring:Vec<f64>,base:u64,at:u64,delay:f64,value:f64) {
+    let integer=std.f64.floor(delay)
+    let u=delay-integer
+    let j=at+integer.to_u64()
+    let a=value*u*(1.0-u)/6.0
+    ring[base+(j-1)%HISTORY]-=a*(2.0-u)
+    ring[base+j%HISTORY]+=0.5*value*(1.0-u*u)*(2.0-u)
+    ring[base+(j+1)%HISTORY]+=0.5*value*u*(1.0+u)*(2.0-u)
+    ring[base+(j+2)%HISTORY]-=a*(1.0+u)
+}
+
+fn trackside(mut s:Stage,speed:f64,at:u64) -> (f64,f64) {
+    if !s.field.ready {aim(mut s.field,s.ear.engine,s.oval.metres,speed)}
+    if s.cursor%SEGMENT==0 {aim(mut s.field,s.ear.engine,s.oval.metres,speed)}
+    let count:u64=if s.field.config.ground {4} else {2}
+    for i in 0..(s.field.banks+5) {
+        let stem_id=if i<s.field.banks {0} else {i-s.field.banks+1}
+        let weight=s.field.weights[stem_id]
+        let signal=if stem_id==0 {s.field.outlets[i]} else {s.stems[at+2*stem_id]}
+        let v=signal*s.gain[stem_id]*weight
+        // Complementary bands around 750 and 3000 Hz.
+        s.field.bass[i]+=0.094*(v-s.field.bass[i])
+        s.field.body[i]+=0.325*(v-s.field.body[i])
+        let lo=s.field.bass[i]
+        let mid=s.field.body[i]-lo
+        let hi=v-s.field.body[i]
+        for j in 0..count {
+            let k=4*i+j
+            let a=s.field.rays[k]
+            let pressure=(lo*a.low+mid*a.mid+hi*a.high)*(1.0+a.slope)
+            deposit(mut s.field.arrivals,(j%2)*HISTORY,s.cursor,a.delay,pressure)
+            a.delay+=a.slope
+            a.low+=a.dl
+            a.mid+=a.dm
+            a.high+=a.dh
+            s.field.rays[k]=a
+        }
+    }
+    let n=s.cursor%HISTORY
+    let pair=(s.field.arrivals[n],s.field.arrivals[n+HISTORY])
+    s.field.arrivals[n]=0.0
+    s.field.arrivals[n+HISTORY]=0.0
+    pair
+}

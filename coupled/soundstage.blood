@@ -6,15 +6,15 @@ const LIVE_STEMS:u64=7
 // Covers the longest oval propagation path (under 343 m at 343 m/s).
 const HISTORY:u64=65536
 struct Stage {
-    ear:Observer,
+    field:Field, ear:Observer,
     gain:Vec<f64>, target:Vec<f64>, stems:Vec<f64>,
     position:i32, room:i32, bay:f64, tail:f64, tunnel:f64, garage:f64, pass:f64,
     bore:Tunnel, garage_l:Vec<f64>, garage_r:Vec<f64>,
     history:Vec<f64>, cursor:u64, valid:u64, oval:Oval, seed:u64
 }
 
-fn open_air() -> Stage {
-    Stage {ear:observer(),gain:Vec.filled(LIVE_STEMS,1.0),target:Vec.filled(LIVE_STEMS,1.0),
+fn open_air(banks:u64) -> Stage {
+    Stage {field:free_field(banks),ear:observer(),gain:Vec.filled(LIVE_STEMS,1.0),target:Vec.filled(LIVE_STEMS,1.0),
         stems:Vec.filled(LIVE_FRAMES*2*LIVE_STEMS,0.0),
         position:0,room:0,bay:0.0,tail:0.0,tunnel:0.0,garage:0.0,pass:0.0,
         bore:new_tunnel(),
@@ -27,8 +27,12 @@ fn set_scene(mut s:Stage,position:i32,room:i32) {
     s.room=room
 }
 
+fn approach_level(value:f64,target:f64) -> f64 {
+    value+0.001*(target-value)
+}
+
 fn approach(value:f64,active:bool) -> f64 {
-    value+0.001*((if active {1.0} else {0.0})-value)
+    approach_level(value,if active {1.0} else {0.0})
 }
 
 // Unequal reflection paths, with high-frequency loss on every return.
@@ -44,18 +48,21 @@ fn spatial(mut s:Stage,dry:(f64,f64),speed:f64,at:u64) -> (f64,f64) {
     s.history[s.cursor%HISTORY]=mono
     s.tunnel=approach(s.tunnel,s.room==1)
     s.garage=approach(s.garage,s.room==2)
-    s.pass=approach(s.pass,s.room==3 && s.oval.filled>7000)
+    s.pass=approach(s.pass,s.room==3)
     let reflected=tunnel_sound(mut s.bore,s.history,s.cursor,s.valid,dry,speed)
     let gl=echo_path(mut s.garage_l,s.cursor,s.valid,dry.1,0.56)
     let gr=echo_path(mut s.garage_r,s.cursor,s.valid,dry.0,0.53)
-    let side:(f64,f64)=if s.room==3 || s.pass>0.000001 {trackside(s)} else {(0.0,0.0)}
+    let side:(f64,f64)=if s.room==3 || s.pass>0.000001 {trackside(mut s,speed,at)} else {(0.0,0.0)}
     if s.room==3 {advance_oval(mut s.oval,speed/LIVE_RATE)}
-    if s.oval.filled<HISTORY {s.oval.filled+=1}
+    if s.room!=3 && s.pass<=0.000001 && s.field.ready {
+        for i in 0..(2*HISTORY) {s.field.arrivals[i]=0.0}
+        s.field.ready=false
+    }
     s.cursor+=1
     s.valid+=1
     let echo=roadside(mut s.ear,s.history,s.cursor-1,s.valid-1,speed)
-    let l=echo.0+s.tunnel*reflected.0+s.garage*0.41*gl+s.pass*side.0
-    let r=echo.1+s.tunnel*reflected.1+s.garage*0.41*gr+s.pass*side.1
+    let l=(1.0-s.pass)*echo.0+s.tunnel*reflected.0+s.garage*0.41*gl+s.pass*side.0
+    let r=(1.0-s.pass)*echo.1+s.tunnel*reflected.1+s.garage*0.41*gr+s.pass*side.1
     s.stems[at+12]=l
     s.stems[at+13]=r
     let direct=1.0-s.pass*s.gain[6]
@@ -86,9 +93,12 @@ fn soundstage(mut s:Stage,mut c:Cabin,frame:u64,d:Drive,exhaust:(f64,f64),
     let axle=stem(mut s,at,4,diff)
     let tread=surface(mut s,d)
     let tyres=stem(mut s,at,5,road+tread)
-    let common=listener(mut c,d.vehicle==.Mt10,pipes,intake,block,gears,axle+tyres)
-    s.bay=approach(s.bay,s.position==2)
-    s.tail=approach(s.tail,s.position==3)
+    let common=listener(mut c,motorcycle(d.vehicle),pipes,intake,block,gears,axle+tyres)
+    // Both close mics share sources. Split their weights so correlated
+    // peaks stay within the louder of the two original mixes.
+    let blend:f64=if s.position==4 {0.5} else {0.0}
+    s.bay=approach_level(s.bay,if s.position==2 {1.0} else {blend})
+    s.tail=approach_level(s.tail,if s.position==3 {1.0} else {blend})
     let normal=1.0-s.bay-s.tail
     let nearby=s.bay*(2.7*intake+2.2*block+0.52*gears+0.25*tyres)+s.tail*0.07*intake
     let amount=0.21*s.bay+1.35*s.tail
@@ -105,8 +115,27 @@ fn soundstage(mut s:Stage,mut c:Cabin,frame:u64,d:Drive,exhaust:(f64,f64),
     spatial(mut s,stereo,d.velocity,at)
 }
 
+test "combined mic fades to equal engine and stereo exhaust views without changing stems" {
+    let s=open_air(1)
+    let c=new_cabin(base_voice())
+    let d=parked(.Standard)
+    set_scene(mut s,4,0)
+    for i in 0..10000 {
+        let x=soundstage(mut s,mut c,0,d,(0.2,0.4),0.1,0.05,0.0,0.0,0.0)
+        if i==0 {assert std.f64.abs(x.0-0.35)<0.001}
+        if i==9999 {
+            let bay:f64=2.7*0.1+2.2*0.05
+            let tail:f64=0.07*0.1
+            let pipes:f64=0.5*(0.21+1.35)
+            assert std.f64.abs(x.0-(0.5*(bay+tail)+pipes*0.2))<0.0001
+            assert std.f64.abs(x.1-(0.5*(bay+tail)+pipes*0.4))<0.0001
+        }
+    }
+    assert s.stems[0]==0.2 && s.stems[1]==0.4 && s.stems[2]==0.1 && s.stems[4]==0.05
+}
+
 test "tunnel reflections arrive separately and diffuse into a fading tail" {
-    let s=open_air()
+    let s=open_air(1)
     set_scene(mut s,0,1)
     let early:f64=0.0
     let late:f64=0.0
@@ -134,7 +163,7 @@ test "tunnel reflections arrive separately and diffuse into a fading tail" {
 }
 
 test "speed alone produces no surface noise on bikes or cars" {
-    let s=open_air()
+    let s=open_air(1)
     let d=parked(.Mt10)
     d.velocity=45.0
     for i in 0..LIVE_FRAMES {

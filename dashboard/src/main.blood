@@ -1,0 +1,445 @@
+namespace rugir
+
+shareable extern service Dash {
+    fn frame(mut pcm:[f64]) -> bool = "rugir_dash_frame"
+    fn column(power:[f64]) = "rugir_dash_column"
+    fn library(slot:i32) = "rugir_dash_library"
+    fn prepare() -> bool = "rugir_dash_prepare"
+    fn poll() -> i32 = "rugir_dash_poll"
+    fn get(index:u64) -> i32 = "rugir_dash_get"
+    fn press(code:i32) = "rugir_dash_press"
+    fn done() = "rugir_dash_done"
+    fn stop() = "rugir_dash_stop"
+}
+
+struct Display { catalog:Vec<Preset>,filter:i32,data:Vec<i32>,curve:Vec<i32>,fly:bool,mix:bool,fft:rugir.coupled.Analyzer,pcm:Vec<f64> }
+@derive(Copy, Eq) enum Msg { Tick, Library {slot:i32}, Press {code:i32} }
+
+fn update(mut s:Display, move msg:Msg, move cmds:ui.Cmds<Msg>) -> ui.Cmds<Msg> needs {Dash} {
+    match msg {
+        .Tick => {
+            let status=Dash.poll()
+            if status<0 {cmds.quit()}
+            else {
+                if status>0 {
+                    if s.data[2]!=Dash.get(2) {s.curve=Vec.filled(164,0)}
+                    for i in 0..288 {s.data[i]=Dash.get(i)}
+                    if s.data[51]==1 {
+                        // Limit catch-up work per redraw after a slow frame.
+                        for _ in 0..4 {
+                            let ready={
+                                let frame=s.pcm.items.slice_mut(0,8192)
+                                Dash.frame(mut frame)
+                            }
+                            if !ready {break}
+                            rugir.coupled.analyze(mut s.fft,s.pcm)
+                            Dash.column(s.fft.power.view_of())
+                        }
+                    }
+                    if s.data[5]>5 && s.data[64]>0 {
+                        let j=std.num.min(81,81*s.data[0]/std.num.max(1,s.data[1])).to_u64()
+                        s.curve[j]=s.data[64]
+                        s.curve[82+j]=s.data[65]
+                    }
+                }
+                cmds.after(std.time.millis(24),.Tick)
+            }
+        }
+        .Library {slot} => Dash.library(slot)
+        .Press {code} => {
+            if code==502 {s.curve=Vec.filled(164,0)}
+            else if code>=510 {s.filter=code-510}
+            else if code>=500 {s.mix=code==501; s.fly=code==503}
+            else {Dash.press(code)}
+        }
+    }
+    move cmds
+}
+
+fn ink(rgb:u32) -> ui.Color {ui.Color.from_rgb(rgb,1.0)}
+const ORANGE:u32=0xff743d
+const ICE:u32=0x50ddc0
+const WHITE:u32=0xf4f5ec
+const MUTED:u32=0xa3b0bf
+const TRACK:u32=0x303946
+const SURFACE:u32=0x191f27
+
+fn label(mut v:ui.View<Msg>,key:str,value:str,size:f32,color:u32) {
+    let style=v.style(ui.Style {color:.Some(ink(color)),font:ui.Font.sized(size,ui.FACE_SEMIBOLD)})
+    v.text(key,value,style)
+}
+
+fn cell(mut v:ui.View<Msg>,key:str,value:str,width:f32,size:f32,color:u32,align:ui.TextAlign) {
+    let st=v.style(ui.Style {color:.Some(ink(color)),font:ui.Font.aligned(size,ui.FACE_SEMIBOLD,align)})
+    v.text_box(key,value,.Fixed(width),.Hug,st)
+}
+
+fn control(mut v:ui.View<Msg>,name:str,on:bool,code:i32,width:ui.Sizing) {
+    let fg=if on {ink(0x101419)} else {ink(WHITE)}
+    let color=if on {ink(ICE)} else {ink(TRACK)}
+    let st=v.style(ui.Style {bg:.Some(color),color:.Some(fg),hover_bg:.Some(ink(if on {0x8af5dc} else {0x465361})),
+        pad:ui.Insets.xy(6.0,8.0),radius:5.0,font:ui.Font.aligned(13.0,ui.FACE_SEMIBOLD,.Center)})
+    v.button_box("key$code",name,width,.Fixed(34.0),st,.Press {code})
+}
+
+fn line(mut c:ui.canvas.Ctx,x:f32,y:f32,a:f32,b:f32,w:f32,color:u32) {
+    c.line(ui.canvas.Pt.new(x,y),ui.canvas.Pt.new(a,b),ui.canvas.StrokeStyle {width:w,ink:ink(color)})
+}
+
+// The 624 pt instrument area uses a 94 pt label and 10 pt gutters.
+// Five equal columns share the remaining width, even when labels change.
+fn controls() -> ui.Box {ui.Box {align:.Center,gap:10.0}}
+
+fn row_title(mut v:ui.View<Msg>,name:str) {
+    cell(mut v,"label",name,94.0,13.0,MUTED,.Left)
+}
+
+fn dial(s:Display,mut v:ui.View<Msg>) {
+    let rpm=s.data[0]
+    let limit=std.num.max(1,s.data[1])
+    let speed=s.data[4]
+    let gear=if s.data[3]==0 {"N"} else {"${s.data[3]}"}
+    v.row("primary",ui.Box {align:.Center,justify:.SpaceBetween}) {mut v =>
+        cell(mut v,"rpm","$rpm",230.0,76.0,if s.data[11]==1 {ORANGE} else {WHITE},.Left)
+        v.col("unit",ui.Box {w:.Fixed(112.0),gap:6.0}) {mut v =>
+            label(mut v,"unit","RPM",18.0,MUTED)
+            label(mut v,"redline","LIMIT  $limit",14.0,ORANGE)
+        }
+        cell(mut v,"gear","$gear",68.0,54.0,ICE,.Center)
+        cell(mut v,"speed","$speed km/h",144.0,26.0,WHITE,.Right)
+    }
+    v.canvas("tach",ui.Size.new(624.0,38.0)) {mut c,_ =>
+        for i in 0..62 {
+            let x=3.75+i.to_f32()*(616.5/61.0)
+            let color=if i>=54 {0xff493d} else {ORANGE}
+            line(mut c,x,1.0,x,36.0,7.5,if i.to_i32()*limit<rpm*62 {color} else {TRACK})
+        }
+    }
+    for i in 0..2 {
+        let value=s.data[5+i]
+        v.row("pedal$i",controls()) {mut v =>
+            row_title(mut v,if i==0 {"THROTTLE"} else {"LOAD"})
+            v.canvas("level",ui.Size.new(462.0,14.0)) {mut c,_ =>
+                line(mut c,0.0,7.0,462.0,7.0,6.0,TRACK)
+                if value>0 {line(mut c,0.0,7.0,4.62*value.to_f32(),7.0,6.0,if i==0 {ORANGE} else {ICE})}
+            }
+            cell(mut v,"percent","$value%",48.0,14.0,WHITE,.Right)
+        }
+    }
+}
+
+fn instruments(s:Display,mut v:ui.View<Msg>) {
+    let row=ui.Box {justify:.SpaceBetween,align:.Center}
+    v.row("head",row) {mut v =>
+        label(mut v,"title","DYNO",16.0,WHITE)
+        cell(mut v,"t","${s.data[64]} Nm",140.0,22.0,ICE,.Right)
+        cell(mut v,"p","${s.data[65]} hp",110.0,22.0,ORANGE,.Right)
+    }
+    v.canvas("plot",ui.Size.new(424.0,107.0)) {mut c,_ =>
+        for j in 0..5 {
+            let y=j.to_f32()*25.0+4.0
+            line(mut c,0.0,y,424.0,y,1.0,TRACK)
+        }
+        // Rapid free revs may cross several RPM bins between frames.
+        for k in 0..2 {
+            let last:u64=82
+            for j in 0..82 {
+                let b=s.curve[82*k+j]
+                if b<=0 {continue}
+                if last<82 {
+                    let a=s.curve[82*k+last]
+                    line(mut c,last.to_f32()*(424.0/81.0),104.0-a.to_f32()/8.0,j.to_f32()*(424.0/81.0),
+                        104.0-b.to_f32()/8.0,2.0,if k==0 {ICE} else {ORANGE})
+                }
+                last=j
+            }
+        }
+        let mark=424.0*s.data[0].to_f32()/std.num.max(1,s.data[1]).to_f32()
+        line(mut c,mark,4.0,mark,104.0,1.0,MUTED)
+    }
+    v.row("range",row) {mut v =>
+        label(mut v,"start","0 RPM",12.0,MUTED)
+        label(mut v,"end","${s.data[1]} RPM",12.0,MUTED)
+    }
+    label(mut v,"gas","MAP   ${s.data[66]} kPa        EGT   ${s.data[67]} °C        SPARK   ${s.data[69]}°",14.0,WHITE)
+    label(mut v,"trace","CYLINDER  01     /     PRESSURE   •   720°",13.0,MUTED)
+    v.canvas("pressure",ui.Size.new(424.0,76.0)) {mut c,_ =>
+        for i in 1..144 {
+            let x=i.to_f32()*(424.0/143.0)
+            let a=std.num.min(140,s.data[95+i]).to_f32()
+            let b=std.num.min(140,s.data[96+i]).to_f32()
+            line(mut c,x-(424.0/143.0),73.0-a*0.5,x,73.0-b*0.5,1.8,ICE)
+        }
+    }
+    v.row("buttons",controls()) {mut v =>
+        control(mut v,"H   Hold",s.data[71]>0,72,.Fill)
+        control(mut v,"Pg−",false,34,.Fill)
+        control(mut v,"Pg+",false,33,.Fill)
+        control(mut v,"P   Sport",s.data[74]==1,80,.Fill)
+        control(mut v,"F   Fault",s.data[75]==1,70,.Fill)
+    }
+    label(mut v,"target","Brake   ${s.data[70]}%       Target   ${s.data[71]} RPM       Trim   ${s.data[78]}°",13.0,MUTED)
+}
+
+fn flyby_panel(s:Display,mut v:ui.View<Msg>) {
+    let fields:Vec<str>=["Speed","Engine speed","Mic distance","Mic height","Temperature","Mic spacing"]
+    let units:Vec<str>=["km/h","RPM","cm","cm","deg C","cm"]
+    let running=s.data[275]>0
+    v.col("settings",ui.Box {gap:7.0}) {mut v =>
+        for i in 0..6 {
+            v.row("field$i",controls()) {mut v =>
+                cell(mut v,"field",fields[i],183.0,14.0,MUTED,.Left)
+                control(mut v,"-",false,420+2*i.to_i32(),.Fixed(40.0))
+                let value=s.data[265+i]
+                let unit=units[i]
+                cell(mut v,"value","$value $unit",132.0,16.0,WHITE,.Center)
+                control(mut v,"+",false,421+2*i.to_i32(),.Fixed(40.0))
+            }
+        }
+        v.row("paths",controls()) {mut v =>
+            control(mut v,if s.data[270]==0 {"Mono"} else if s.data[271]==1 {"Headphones"} else {"Stereo"},s.data[271]==1,432,.Fill)
+            control(mut v,"Asphalt reflection",s.data[272]==1,433,.Fill)
+        }
+        v.row("filters",controls()) {mut v =>
+            control(mut v,"Air absorption",s.data[273]==1,434,.Fill)
+            control(mut v,"Directivity",s.data[274]==1,435,.Fill)
+        }
+        v.row("run",controls()) {mut v =>
+            if running {control(mut v,"Stop pass",true,438,.Fill)}
+            else {control(mut v,"Run flyby",true,436,.Fill)}
+            control(mut v,"Reset",false,437,.Fixed(100.0))
+        }
+        label(mut v,"note",if running {"Pass in progress    /    Controls locked"} else {"6.5 s straight pass    /    Full load    /    Fixed mixer"},13.0,MUTED)
+    }
+}
+
+fn mixer(s:Display,mut v:ui.View<Msg>) {
+    let names:Vec<str>=["Exhaust","Intake","Mechanical","Gearbox","Differential","Road","Environment"]
+    v.col("channels",ui.Box {h:.Fill,justify:.SpaceBetween}) {mut v =>
+        for i in 0..7 {
+            v.row("mix$i",controls()) {mut v =>
+                cell(mut v,"name",names[i],100.0,14.0,WHITE,.Left)
+                control(mut v,"−",false,400+2*i.to_i32(),.Fixed(40.0))
+                let level=s.data[16+i]
+                v.canvas("level",ui.Size.new(155.0,12.0)) {mut c,_ =>
+                    line(mut c,0.0,6.0,155.0,6.0,5.0,TRACK)
+                    if level>0 {line(mut c,0.0,6.0,1.55*level.to_f32(),6.0,5.0,ICE)}
+                }
+                cell(mut v,"val","$level%",49.0,14.0,WHITE,.Right)
+                control(mut v,"+",false,401+2*i.to_i32(),.Fixed(40.0))
+            }
+        }
+    }
+}
+
+struct Preset {
+    slot:i32, name:str, detail:str, layout:str, bike:bool
+}
+
+fn presets() -> Vec<Preset> {
+    [
+        Preset {slot:5,name:"Ferrari F50",detail:"4.7 L   /   Naturally aspirated",layout:"V12",bike:false},
+        Preset {slot:4,name:"Lexus LFA",detail:"4.8 L   /   Naturally aspirated",layout:"V10",bike:false},
+        Preset {slot:9,name:"Lamborghini Gallardo",detail:"5.0 L   /   First generation",layout:"V10",bike:false},
+        Preset {slot:7,name:"BMW M3 GTR",detail:"4.0 L   /   P60   /   Straight-cut gears",layout:"V8",bike:false},
+        Preset {slot:6,name:"BMW E46 M3",detail:"3.2 L   /   S54   /   Inline-six",layout:"I6",bike:false},
+        Preset {slot:3,name:"Cross-plane V8",detail:"5.0 L   /   Cross-plane crank",layout:"V8",bike:false},
+        Preset {slot:2,name:"Even-fire V6",detail:"3.0 L   /   Even firing",layout:"V6",bike:false},
+        Preset {slot:1,name:"Inline-four",detail:"2.0 L   /   Even firing",layout:"I4",bike:false},
+        Preset {slot:8,name:"Yamaha MT-10",detail:"998 cc   /   CP4   /   Crossplane",layout:"I4",bike:true},
+        Preset {slot:11,name:"BMW S 1000 R",detail:"999 cc   /   Even firing",layout:"I4",bike:true},
+        Preset {slot:12,name:"BMW S 1000 RR",detail:"999 cc   /   Superbike",layout:"I4",bike:true}
+    ]
+}
+
+fn library_button(mut v:ui.View<Msg>,back:bool) {
+    let st=v.style(ui.Style {bg:.Some(ink(ICE)),hover_bg:.Some(ink(0x8af5dc)),color:.Some(ink(0x101419)),
+        radius:5.0,font:ui.Font.aligned(14.0,ui.FACE_SEMIBOLD,.Center)})
+    v.button_box("library",if back {"Back to dashboard"} else {"Engine library"},.Fixed(166.0),.Fixed(34.0),st,.Library {slot:0})
+}
+
+fn engine_card(mut v:ui.View<Msg>,e:Preset,redline:i32,selected:bool) {
+    let surface=v.style(ui.Style {bg:.Some(ink(if selected {0x193532} else {SURFACE})),
+        hover_bg:.Some(ink(0x2a3944)),radius:9.0,border_w:1.0,border:.Some(ink(if selected {ICE} else {TRACK}))})
+    let slot=e.slot
+    v.row("engine$slot",ui.Box {style:surface,h:.Fixed(74.0),align:.Center,gap:16.0,pad:ui.Insets.xy(18.0,0.0)}) {mut v =>
+        v.on_click(.Library {slot})
+        let badge=v.style(ui.Style {bg:.Some(ink(0x10171e)),radius:6.0})
+        v.row("badge",ui.Box {w:.Fixed(62.0),h:.Fixed(54.0),align:.Center,justify:.Center,style:badge}) {mut v =>
+            label(mut v,"layout",e.layout,20.0,if e.bike {ICE} else {ORANGE})
+        }
+        v.col("description",ui.Box {gap:5.0}) {mut v =>
+            label(mut v,"title",e.name,19.0,WHITE)
+            label(mut v,"detail",e.detail,13.0,MUTED)
+        }
+        v.col("limit",ui.Box {w:.Fixed(110.0),gap:6.0,align:.End}) {mut v =>
+            label(mut v,"action",if selected {"ACTIVE"} else {"Select   ›"},14.0,if selected {ICE} else {WHITE})
+            label(mut v,"redline","$redline RPM",13.0,MUTED)
+        }
+    }
+}
+
+fn library(s:Display,mut v:ui.View<Msg>) {
+    let visible:Vec<u64>=[]
+    for i in 0..s.catalog.len() {
+        let e=s.catalog[i]
+        if s.data[252+e.slot.to_u64()]<=0 {continue}
+        if s.filter==0 || (s.filter==2)==e.bike {visible.push(i)}
+    }
+    v.row("browse",ui.Box {align:.Center,gap:10.0}) {mut v =>
+        label(mut v,"heading","Engine library",24.0,WHITE)
+        v.rect("space",ui.Box {h:.Fixed(1.0)})
+        control(mut v,"All",s.filter==0,510,.Fixed(78.0))
+        control(mut v,"Cars",s.filter==1,511,.Fixed(96.0))
+        control(mut v,"Motorcycles",s.filter==2,512,.Fixed(128.0))
+        library_button(mut v,true)
+    }
+    for r in 0..((visible.len()+1)/2) {
+        v.row("pair$r",ui.Box {gap:16.0}) {mut v =>
+            for j in 0..2 {
+                let n=2*r+j
+                if n<visible.len() {
+                    let e=s.catalog[visible[n]]
+                    engine_card(mut v,e,s.data[252+e.slot.to_u64()],s.data[2]==e.slot)
+                } else {v.rect("spacer",ui.Box {h:.Fixed(1.0)})}
+            }
+        }
+    }
+    label(mut v,"hint","Select an engine to return to the dashboard.    Esc   Back without switching",14.0,MUTED)
+}
+
+fn active_engine(s:Display,mut v:ui.View<Msg>) {
+    v.row("selection",ui.Box {align:.Center,gap:16.0}) {mut v =>
+        library_button(mut v,false)
+        for i in 0..s.catalog.len() {
+            let e=s.catalog[i]
+            if e.slot==s.data[2] {
+                label(mut v,"name",e.name,20.0,WHITE)
+                label(mut v,"layout",e.layout,16.0,ORANGE)
+                label(mut v,"detail",e.detail,14.0,MUTED)
+            }
+        }
+    }
+}
+
+fn draw(s:Display,mut v:ui.View<Msg>) {
+    let base=v.style(ui.Style {bg:.Some(ink(0x0f141a))})
+    let panel=v.style(ui.Style {bg:.Some(ink(SURFACE)),radius:10.0,pad:ui.Insets.all(22.0)})
+    let row=ui.Box {align:.Center,justify:.SpaceBetween}
+    v.scroll("root",ui.Box {style:base,pad:ui.Insets.all(24.0),gap:16.0,h:.Fill}) {mut v =>
+        v.row("header",row) {mut v =>
+            label(mut v,"logo","RUGIR",27.0,ORANGE)
+            label(mut v,"host","LIVE     /     48 kHz      •      Queue  ${s.data[12]} ms      •      Underruns  ${s.data[13]}",14.0,MUTED)
+            label(mut v,"volume","VOL    −   ${s.data[7]}%   +",14.0,WHITE)
+            control(mut v,"F2   Spectrogram",s.data[51]==1,113,.Fixed(148.0))
+            control(mut v,if s.data[14]==1 {"R    Stop recording"} else {"R    Record stems"},s.data[14]==1,82,.Fixed(148.0))
+        }
+        if s.data[52]==1 {library(s,mut v)}
+        else {
+            active_engine(s,mut v)
+            v.row("body",ui.Box {gap:16.0,h:.Fixed(505.0)}) {mut v =>
+                v.col("drive",ui.Box {w:.Fixed(668.0),h:.Fill,gap:11.5,style:panel}) {mut v =>
+                    dial(s,mut v)
+                    let views:Vec<str>=["Exterior",if s.data[2]==8 || s.data[2]>=11 {"Rider"} else {"Cockpit"},"Engine","Exhaust","Eng+Exh"]
+                    let rooms:Vec<str>=["Road","Tunnel","Garage","Trackside"]
+                    v.row("mics",controls()) {mut v =>
+                        row_title(mut v,"V   SOUND")
+                        for i in 0..5 {control(mut v,views[i],s.data[8]==i.to_i32(),300+i.to_i32(),.Fill)}
+                    }
+                    v.row("room",controls()) {mut v =>
+                        row_title(mut v,"B   SPACE")
+                        for i in 0..4 {control(mut v,rooms[i],s.data[9]==i.to_i32(),310+i.to_i32(),.Fill)}
+                        control(mut v,"T   Barrier",s.data[50]==1,84,.Fill)
+                    }
+                    v.row("gears",controls()) {mut v =>
+                        row_title(mut v,"DRIVE")
+                        control(mut v,if s.data[10]==1 {"A   Automatic"} else {"A   Manual"},s.data[10]==1,65,.Fill)
+                        control(mut v,"K   Quickshift",s.data[15]==1,75,.Fill)
+                        control(mut v,"N   Neutral",s.data[3]==0,78,.Fill)
+                        control(mut v,"Q   Down",false,81,.Fill)
+                        control(mut v,"E   Up",false,69,.Fill)
+                    }
+                    v.row("meter",row) {mut v =>
+                        label(mut v,"master","MASTER   /   50 Hz – 10 kHz",13.0,MUTED)
+                        label(mut v,"db","PEAK  ${s.data[48]} dB     RMS  ${s.data[49]} dB",13.0,ICE)
+                    }
+                    v.canvas("spectrum",ui.Size.new(624.0,76.0)) {mut c,_ =>
+                        for i in 0..24 {
+                            let x=10.5+i.to_f32()*(603.0/23.0)
+                            let db=std.num.min(0,std.num.max(-90,s.data[24+i]))
+                            line(mut c,x,1.0,x,75.0,21.0,TRACK)
+                            line(mut c,x,73.0-(90+db).to_f32()*0.8,x,75.0,21.0,ICE)
+                        }
+                    }
+                }
+                v.col("tools",ui.Box {style:panel,h:.Fill,gap:12.0}) {mut v =>
+                    v.row("tabs",controls()) {mut v =>
+                        control(mut v,"Dyno",!s.mix && !s.fly,500,.Fill)
+                        control(mut v,"Mixer",s.mix,501,.Fill)
+                        control(mut v,"Flyby",s.fly,503,.Fill)
+                        if s.mix {control(mut v,"Reset",false,36,.Fill)}
+                        else if !s.fly {control(mut v,"Clear",false,502,.Fill)}
+                    }
+                    if s.fly {flyby_panel(s,mut v)} else if s.mix {mixer(s,mut v)} else {instruments(s,mut v)}
+                }
+            }
+            v.row("keys",ui.Box {align:.Center,gap:10.0}) {mut v =>
+                cell(mut v,"help","W   Throttle       S   Light throttle       Space   Brake       Shift   Clutch       Z   Launch",674.0,14.0,WHITE,.Left)
+                control(mut v,"I   Ignition",s.data[73]==2,73,.Fill)
+                control(mut v,"J   Cold start",s.data[73]==3,74,.Fill)
+                control(mut v,"U   Orbit",s.data[23]==1,85,.Fill)
+            }
+        }
+    }
+}
+
+fn screen(engine:str) -> u8 needs {ui.WindowHost,Dash} {
+    let window=ui.Window.open(1200.0,716.0,"Rugir  /  Blood UI",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {})
+    if !window.is_open() {return 2}
+    defer window.close()
+    let scene=ui.Scene.new<Msg>(1200.0,716.0)
+    let catalog=presets()
+    // Slot 10 is published only for a custom file. The native selector
+    // suppresses duplicates when a built-in JSON is passed directly.
+    let .Some(e)=(rugir.coupled.parse_live(engine) ?? .None) else {return 2}
+    let title=if e.name.len()<=25 {e.name} else {"Custom engine"}
+    let cylinders=e.cylinders.len()
+    let banks=e.exhaust_banks.len()
+    let layout="${cylinders}C"
+    let detail="Custom   /   Cylinders  $cylinders   /   Banks  $banks"
+    catalog.push(Preset {slot:10,name:title,detail:detail,layout:layout,bike:false})
+    let state=Display {catalog:move catalog,filter:0,data:Vec.filled(288,0),curve:Vec.filled(164,0),fly:false,mix:false,
+        fft:rugir.coupled.analyzer(),pcm:Vec.filled(8192,0.0)}
+    ui.dispatch_with(mut scene,mut state,Msg.Tick,draw,|mut s,move m,move c| update(mut s,move m,move c))
+    window.run_with(mut scene,mut state,16,draw,|mut s,move m,move c| update(mut s,move m,move c))
+    0
+}
+
+pub fn main() -> u8 fails {std.sys.IoError,std.Malformed} {
+    provide {std.sys.Host, std.tasks.PoolTasks, Dash, ui.WindowHost} {
+        if !Dash.prepare() {return 2}
+        let args=std.os.args()
+        let name=if args.len()==0 {"v12"} else {args[0]}
+        let preset=if name=="lfa" {"v10"} else if name=="m3" {"s54"} else if name=="gtr" {"p60"} else {name}
+        let builtin=preset=="i4" || preset=="v6" || preset=="v8" || name=="lfa" || preset=="v12"
+            || preset=="s54" || preset=="p60" || preset=="mt10" || preset=="gallardo" || preset=="s1000r" || preset=="s1000rr"
+        if args.len()>1 {
+            std.sys.Stdio.eprintln("Usage: rugir-ui [i4|v6|v8|lfa|v12|m3|gtr|mt10|gallardo|s1000r|s1000rr|ENGINE.json]")
+            return 2
+        }
+        let path=if builtin {"examples/v2/$preset.json"} else {name}
+        let engine=std.sys.Fs.read_text(path)?
+        let lfa=name=="lfa"
+        scope {
+            let audio=fork {
+                let rc=provide {rugir.coupled.LiveHost} {rugir.coupled.live(engine,rugir.coupled.LiveOptions {crossover:false,lfa:lfa})}
+                Dash.done()
+                rc
+            }
+            let result=screen(engine)
+            Dash.stop()
+            let status=std.tasks.Task.join_ok(move audio)
+            if result!=0 {result} else {status}
+        }
+    }
+}

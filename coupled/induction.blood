@@ -26,10 +26,10 @@ fn voice_for(name:str) -> Voice needs {std.sys.Fs,std.sys.Stdio} {
 
 const RUNNER_SLOTS:u64=512
 struct Induction {
-    voice:Voice, waves:Vec<f64>, lengths:Vec<f64>, cursor:u64, opening:f64,
+    ports:Vec<Eddy>, voice:Voice, waves:Vec<f64>, lengths:Vec<f64>, cursor:u64, opening:f64,
     // Signed return pressure integrated while each inlet is open.
     returns:Vec<f64>, lift_sum:Vec<f64>, port_delay:Vec<f64>, spring:f64,
-    pressure:f64, throat:f64, plenum:HeaderResonance, hiss:HeaderResonance, seed:u64
+    pressure:f64, throat:f64, plenum:HeaderResonance, cavity:HeaderResonance, turbulence:Eddy, turbulent_flow:f64
 }
 
 fn airbox(e:Engine,v:Voice) -> Induction {
@@ -37,10 +37,12 @@ fn airbox(e:Engine,v:Voice) -> Induction {
     let neck=0.001*e.intake.throttle_diameter_mm
     let freq=speed/(2.0*PI)*std.f64.sqrt(area(neck)/(0.001*e.intake.plenum_l*(0.10+neck)))
     let lengths:Vec<f64>=[]
+    let ports:Vec<Eddy>=[]
     let port_delay:Vec<f64>=[]
     for i in 0..e.cylinders.len() {
         // A pickup near one end of the plenum hears each port at a
         // different time. Estimate port pitch from the cylinder bore.
+        ports.push(eddy(3299+7919*i))
         let c=e.cylinders[i]
         let offset:f64=0.0
         for j in 0..e.cylinders.len() {
@@ -51,11 +53,12 @@ fn airbox(e:Engine,v:Voice) -> Induction {
         // Small path differences between intake ports.
         lengths.push(0.002*LIVE_RATE/speed*(1.0+0.006*(i%3).to_f64()))
     }
-    Induction {voice:v,waves:Vec.filled(e.cylinders.len()*RUNNER_SLOTS,0.0),
+    Induction {ports:move ports,voice:v,waves:Vec.filled(e.cylinders.len()*RUNNER_SLOTS,0.0),
         port_delay:move port_delay,returns:Vec.filled(e.cylinders.len(),0.0),lift_sum:Vec.filled(e.cylinders.len(),0.0),spring:0.0,
-        lengths:move lengths,cursor:0,opening:0.0,pressure:0.32,throat:0.0,seed:1301,
+        lengths:move lengths,cursor:0,opening:0.0,pressure:0.32,throat:0.0,turbulence:eddy(1301),turbulent_flow:0.0,
         plenum:header_resonance(clamp(freq,75.0,720.0),2.0,0.10,1.0/LIVE_RATE),
-        hiss:header_resonance(2700.0,0.8,0.045,1.0/LIVE_RATE)}
+        // First axial mode of an equivalent cubic plenum.
+        cavity:header_resonance(speed/(2.0*std.f64.pow(e.intake.plenum_l*0.001,1.0/3.0)),2.0,0.10,1.0/LIVE_RATE)}
 }
 
 // Normalized plenum pressure from inlet volume flow minus four-stroke demand.
@@ -64,6 +67,9 @@ fn fill_intake(mut a:Induction,r:Rev,b:Intake,swept:f64) {
     let inlet=0.72*area(0.001*b.throttle_diameter_mm)*aperture
     let velocity=std.f64.sqrt(2.0*287.0*b.air_temp_k*clamp(1.0-a.pressure,0.0,0.45))
     a.throat=inlet*velocity
+    let diameter=std.f64.sqrt(4.0*inlet/PI)
+    let density=b.ambient_pa/(rg(0.0)*b.air_temp_k)
+    a.turbulent_flow=inlet*fluctuation(mut a.turbulence,velocity,diameter,density,b.air_temp_k)
     let demand=swept*r.rpm/120.0*a.pressure*0.92
     a.pressure=clamp(a.pressure+(a.throat-demand)/(0.001*b.plenum_l*LIVE_RATE),0.08,1.0)
     let target=clamp((r.rpm-a.voice.switch_rpm+250.0)/500.0,0.0,1.0)
@@ -79,6 +85,26 @@ fn port_sample(a:Induction,base:u64,delay:f64) -> f64 {
 
 fn port_lift(valve:Valve,phase:f64) -> f64 {
     valve_area(valve,phase)/(area(0.001*valve.diameter_mm)*valve.count.to_f64())
+}
+
+// Piston volume demand through the effective open valve area. The
+// summed curtain area is shared by parallel valves, each with its own
+// equivalent diameter. Bound the velocity at the local sound speed.
+fn intake_eddy(mut eddy:Eddy,e:Engine,lift:f64,phase:f64,rpm:f64,pressure:f64) -> f64 {
+    if lift<=0.0 {
+        eddy.energy=evolve_k(eddy.energy,0.0,0.00007*e.intake_valve.diameter_mm)
+        return 0.0
+    }
+    let theta=(phase-540.0)*PI/180.0
+    let radius=0.0005*e.stroke_mm
+    let piston=radius*rpm*PI/30.0*std.f64.sin(theta)*(1.0+radius/(0.001*e.rod_mm)*std.f64.cos(theta))
+    let d=0.001*e.intake_valve.diameter_mm*std.f64.sqrt(lift)
+    let demand=piston*area(0.001*e.bore_mm)/(e.intake_valve.count.to_f64()*area(d))
+    let temp=e.intake.air_temp_k
+    let rho=pressure*e.intake.ambient_pa/(rg(0.0)*temp)
+    let c=snd(temp,0.0)
+    let u=clamp(demand,-c,c)
+    rho*u*fluctuation(mut eddy,u,d,rho,temp)/e.intake.ambient_pa
 }
 
 fn runner_pulse(mut a:Induction,i:u64,lift:f64,pressure:f64) -> f64 {
@@ -109,7 +135,7 @@ fn induction_sound(mut a:Induction,pulse:f64,plate:f64,load:f64) -> f64 {
     a.spring=0.0
     a.cursor=(a.cursor+1)%RUNNER_SLOTS
     let resonance=header_step(mut a.plenum,pulse)
-    let noise=header_step(mut a.hiss,live_noise(mut a.seed)*a.throat)
+    let noise=a.turbulent_flow+header_step(mut a.cavity,pulse+a.turbulent_flow)
     a.voice.induction*((0.06+0.16*plate+0.21*load)*(pulse+(1.0+1.4*plate*load)*resonance)+noise)
 }
 

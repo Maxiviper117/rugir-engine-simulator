@@ -1,0 +1,95 @@
+namespace rugir.coupled
+
+// Three axial volumes per primary. Separate the transported gas from the
+// fast pressure characteristics in the parallel acoustic delay line.
+// h includes flow work. For gamma=4/3 the internal energy is 3/4 m h.
+const AXIAL:u64=3
+
+@derive(Copy)
+struct Parcel {mass:f64, h:f64, u:f64, burnt:f64, k:f64}
+
+struct AxialCell {
+    gas:GasCell, h:f64, u:f64, burnt:f64, base:f64, wall:f64
+}
+
+fn new_primary(c:Cylinder,b:Exhaust,p:f64) -> AxialCell {
+    let v=c.primary_length_m*area(c.primary_diameter_m)/AXIAL.to_f64()
+    let mass=p*v/(rg(1.0)*b.gas_temp_k)
+    let gas=gas_cell()
+    gas.mass=mass
+    AxialCell {gas:gas,h:4.0*rg(1.0)*b.gas_temp_k,u:0.0,burnt:1.0,
+        base:mass,wall:b.pipe_wall_temp_k}
+}
+
+fn gas_parcel(cell:AxialCell,m:f64) -> Parcel {
+    Parcel {mass:m,h:cell.h,u:cell.u,burnt:cell.burnt,k:cell.gas.k}
+}
+
+// Signed exchange uses the donor's composition, energy and turbulence.
+// Integrate enthalpy outflow implicitly for short, hot pipes.
+fn axial_step(mut cell:AxialCell,feed:Parcel,c:Cylinder,speed:f64,reverse:bool) -> Parcel {
+    let dx=c.primary_length_m/AXIAL.to_f64()
+    let d=c.primary_diameter_m
+    let volume=area(d)*dx
+    let old=cell.gas.mass
+    let out=if reverse {feed.mass} else {(cell.gas.excess+feed.mass)/(1.0+LIVE_RATE*dx/speed)}
+    cell.gas.excess+=feed.mass-out
+    cell.gas.mass=cell.base+cell.gas.excess
+    let mixed=old+feed.mass
+    let part=feed.mass/mixed
+    cell.burnt+=part*(feed.burnt-cell.burnt)
+    let through=out*LIVE_RATE*dx/cell.gas.mass
+    let target=if reverse {-through} else {through}
+    // Advect momentum then relax toward the pressure-driven face velocity.
+    cell.u+=part*(feed.u-cell.u)
+    cell.u+=(target-cell.u)/(1.0+dx*LIVE_RATE/speed)
+    cell.gas.speed=std.f64.abs(cell.u)
+    let r=rg(cell.burnt)
+    let h=(0.75*old*cell.h+feed.mass*feed.h)/(0.75*cell.gas.mass+out)
+    let rho=cell.gas.mass/volume
+    let temp=h/(4.0*r)
+    let prev=cell.gas.k
+    transport(mut cell.gas,feed.mass,out,feed.mass*feed.k,d,rho,temp)
+    let lost=std.num.max(0.0,old*prev+feed.mass*feed.k-mixed*cell.gas.k)
+    let wall=cell.wall
+    cell.h=h+lost/(0.75*cell.gas.mass+out)
+    // Fully developed laminar Nu with a turbulent forced convection term.
+    let mu=viscosity(temp)
+    let re=rho*cell.gas.speed*d/mu
+    let nu=std.num.max(3.66,0.023*std.f64.pow(re,0.8)*0.90)
+    let exchange=nu*mu*4.0*r/0.71*PI*dx/(3.0*r*cell.gas.mass*LIVE_RATE)
+    cell.h=(cell.h+exchange*4.0*r*wall)/(1.0+exchange)
+    gas_parcel(cell,out)
+}
+
+fn advect_primary(mut cells:Vec<AxialCell>,i:u64,c:Cylinder,feed:Parcel,speed:f64,reverse:bool) -> Parcel {
+    let stream=feed
+    for j in 0..AXIAL {
+        let k=i*AXIAL+(if reverse {AXIAL-1-j} else {j})
+        stream=axial_step(mut cells[k],stream,c,speed,reverse)
+    }
+    stream
+}
+
+test "primary stores displaced mass, advects composition and allows reverse transport" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let cells:Vec<AxialCell>=[]
+        let c=e.cylinders[0]
+        for j in 0..AXIAL {cells.push(new_primary(c,e.exhaust_banks[0],e.intake.ambient_pa))}
+        let emitted=0.0
+        for j in 0..240 {
+            let feed=Parcel {mass:1e-6,h:1200000.0,u:85.0,burnt:0.0,k:10.0}
+            let out=advect_primary(mut cells,0,c,feed,550.0,false)
+            emitted+=out.mass
+        }
+        let stored=0.0
+        for j in 0..AXIAL {stored+=cells[j].gas.excess}
+        assert std.f64.abs(emitted+stored-0.00024)<1e-12
+        assert cells[0].burnt<cells[2].burnt && cells[2].burnt<1.0
+        let before=cells[0].burnt
+        let reverse=Parcel {mass:1e-6,h:800000.0,u:0.0,burnt:1.0,k:0.0}
+        let out=advect_primary(mut cells,0,c,reverse,550.0,true)
+        assert cells[0].burnt>before && out.mass==reverse.mass
+    }
+}

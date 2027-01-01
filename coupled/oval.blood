@@ -11,11 +11,11 @@ const OFFSET_M:f64=5.0
 
 @derive(Copy)
 struct Oval {
-    metres:f64, lap:u64, filled:u64
+    metres:f64, lap:u64
 }
 
 fn starting_grid() -> Oval {
-    Oval {metres: -48.0,lap:1,filled:0}
+    Oval {metres: -48.0,lap:1}
 }
 
 fn advance_oval(mut car:Oval,travel:f64) {
@@ -42,18 +42,6 @@ fn oval_position(metres:f64) -> (f64,f64) {
         y= -RADIUS_M*std.f64.cos(angle)
     }
     (side*x,OFFSET_M+RADIUS_M+side*y)
-}
-
-fn trackside(s:Stage) -> (f64,f64) {
-    let pos=oval_position(s.oval.metres)
-    let range=std.f64.sqrt(pos.0*pos.0+pos.1*pos.1)
-    let delay=range*LIVE_RATE/343.0
-    let wave=wall_tap(s.history,s.cursor,s.oval.filled,delay)
-    // Retain near-field falloff, easing into a gentler level change at
-    // long range so the back straight is audible at normal monitor gain.
-    let x=wave*OFFSET_M/range*std.f64.sqrt((15.0+range)/(15.0+OFFSET_M))
-    let pan=0.72*pos.0/range
-    (x*(1.0-pan),x*(1.0+pan))
 }
 
 test "oval is tangent continuous with enough delay history for a whole lap" {
@@ -83,25 +71,20 @@ test "oval is tangent continuous with enough delay history for a whole lap" {
     }
 }
 
-test "trackside loops past the listener and remains audible on the far straight" {
-    let s=open_air()
-    set_scene(mut s,0,3)
-    for i in 0..HISTORY {let _sample=spatial(mut s,(0.5,0.5),0.0,0)}
-    assert s.oval.metres== -48.0
-    let left=trackside(s)
-    advance_oval(mut s.oval,48.0)
-    let near=trackside(s)
-    advance_oval(mut s.oval,48.0)
-    let right=trackside(s)
-    assert left.0>left.1 && right.1>right.0
-    advance_oval(mut s.oval,HALF_LAP_M-48.0)
-    let far=trackside(s)
-    assert far.0>0.0 && far.0<near.0 && far.0==far.1
-    advance_oval(mut s.oval,HALF_LAP_M-0.001)
-    let before=trackside(s)
-    let _crossing=spatial(mut s,(0.5,0.5),96.0,0)
-    let after=trackside(s)
-    assert s.oval.lap==2 && bounded(s.oval.metres,0.00099,0.00101)
-    assert std.f64.abs(before.0-after.0)<0.001
-    assert before.0>before.1 && after.0<after.1
+test "physical stereo paths and spherical spreading on the oval" {
+    let c=default_pass()
+    let axis:(f64,f64)=(1.0,0.0)
+    let left=ray_target(c,true,0.0,0.15,2,0,false,oval_position(-48.0),axis)
+    let right=ray_target(c,true,0.0,0.15,2,1,false,oval_position(-48.0),axis)
+    assert left.delay<right.delay
+    let reflected=ray_target(c,true,0.0,0.15,2,0,true,oval_position(-48.0),axis)
+    assert reflected.delay>left.delay && reflected.high<left.high
+    c.directional=false
+    c.absorption=false
+    let near=ray_target(c,true,0.0,0.15,2,0,false,oval_position(0.0),axis)
+    let far=ray_target(c,true,0.0,0.15,2,0,false,oval_position(HALF_LAP_M),axis)
+    assert bounded(near.low/far.low,38.0,40.0)
+    let car=starting_grid()
+    advance_oval(mut car,48.0+LAP_M)
+    assert car.lap==2 && car.metres==0.0
 }

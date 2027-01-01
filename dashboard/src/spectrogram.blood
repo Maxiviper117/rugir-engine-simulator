@@ -1,0 +1,76 @@
+namespace rugir.coupled
+
+// One complex FFT packs the two channels. The sum of mirrored bin
+// powers recovers stereo energy even when the banks are out of phase.
+const FFT_N:u64=4096
+pub struct Analyzer {
+    window:Vec<f64>, cosine:Vec<f64>, sine:Vec<f64>, reverse:Vec<u64>,
+    re:Vec<f64>, im:Vec<f64>, pub power:Vec<f64>
+}
+
+pub fn analyzer() -> Analyzer {
+    let a=Analyzer {window:Vec.filled(FFT_N,0.0),cosine:Vec.filled(FFT_N/2,0.0),
+        sine:Vec.filled(FFT_N/2,0.0),reverse:Vec.filled(FFT_N,0),
+        re:Vec.filled(FFT_N,0.0),im:Vec.filled(FFT_N,0.0),power:Vec.filled(FFT_N/2,0.0)}
+    for i in 0..FFT_N {
+        let phase=2.0*PI*i.to_f64()/FFT_N.to_f64()
+        a.window[i]=0.5-0.5*std.f64.cos(phase)
+        a.reverse[i]=a.reverse[i/2]/2+(i%2)*(FFT_N/2)
+        if i<FFT_N/2 {
+            a.cosine[i]=std.f64.cos(phase)
+            a.sine[i]= -std.f64.sin(phase)
+        }
+    }
+    move a
+}
+
+pub fn analyze(mut a:Analyzer,pcm:Vec<f64>) {
+    for i in 0..FFT_N {
+        let j=a.reverse[i]
+        a.re[j]=pcm[2*i]*a.window[i]
+        a.im[j]=pcm[2*i+1]*a.window[i]
+    }
+    let half:u64=1
+    while half<FFT_N {
+        let stride=FFT_N/(2*half)
+        for block in 0..stride {
+            for k in 0..half {
+                let i=block*2*half+k
+                let j=i+half
+                let c=a.cosine[k*stride]
+                let s=a.sine[k*stride]
+                let x=c*a.re[j]-s*a.im[j]
+                let y=c*a.im[j]+s*a.re[j]
+                a.re[j]=a.re[i]-x
+                a.im[j]=a.im[i]-y
+                a.re[i]+=x
+                a.im[i]+=y
+            }
+        }
+        half*=2
+    }
+    // A bin-centred full-scale sine on both channels reads 0 dBFS.
+    let scale=4.0/(FFT_N*FFT_N).to_f64()
+    for i in 1..FFT_N/2 {
+        let j=FFT_N-i
+        a.power[i]=scale*(a.re[i]*a.re[i]+a.im[i]*a.im[i]+a.re[j]*a.re[j]+a.im[j]*a.im[j])
+    }
+}
+
+test "spectrogram keeps opposed stereo banks and calibrates a 750 Hz tone" {
+    let a=analyzer()
+    let pcm:Vec<f64>=Vec.filled(FFT_N*2,0.0)
+    for i in 0..FFT_N {
+        let x=0.5*std.f64.sin(2.0*PI*750.0*i.to_f64()/LIVE_RATE)
+        pcm[2*i]=x
+        pcm[2*i+1]= -x
+    }
+    analyze(mut a,pcm)
+    assert std.f64.abs(a.power[64]-0.25)<0.000001
+    for i in 0..FFT_N/2 {
+        if i<63 || i>65 {assert a.power[i]<0.000001}
+    }
+    for i in 0..pcm.len() {pcm[i]=0.0}
+    analyze(mut a,pcm)
+    for i in 0..FFT_N/2 {assert a.power[i]==0.0}
+}

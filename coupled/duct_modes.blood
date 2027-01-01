@@ -1,0 +1,43 @@
+namespace rugir.coupled
+
+// Two extra rigid circular duct modes. Combine the first axial half
+// wavelength with each transverse eigenvalue (roots of J'_1 and J'_0).
+struct DuctMode {response:HeaderResonance, gain:f64}
+
+fn duct_mode(root:f64,d:f64,length:f64,c:f64) -> DuctMode {
+    let radial=2.0*root/d
+    let axial=PI/length
+    let wave=std.f64.sqrt(radial*radial+axial*axial)
+    let hz=c*wave/(2.0*PI)
+    // One crossing time for energy leakage at the axial group velocity.
+    let q=wave*wave*length/axial
+    let gain=clamp((0.45*LIVE_RATE-hz)/(0.05*LIVE_RATE),0.0,1.0)
+    DuctMode {response:header_resonance(std.num.min(hz,0.45*LIVE_RATE),q,1.0/q,1.0/LIVE_RATE),gain:gain}
+}
+
+fn refresh_mode(mut m:DuctMode,root:f64,d:f64,length:f64,c:f64) {
+    let n=duct_mode(root,d,length,c)
+    n.response.x=m.response.x
+    n.response.v=m.response.v*n.response.omega/m.response.omega
+    m=n
+}
+
+fn transverse(mut bank:LiveBank,b:Exhaust,incident:f64) -> f64 {
+    // A centered expansion excites the radial mode. The dipole needs
+    // asymmetry from the shear layer and a second scattering event.
+    let diameter=b.diameter_m/b.chamber_id
+    let mismatch=1.0-diameter*diameter
+    let radial=header_step(mut bank.radial.response,incident)
+    let dipole=header_step(mut bank.dipole.response,bank.edge_pa)
+    mismatch*diameter*(bank.radial.gain*radial+bank.dipole.gain*dipole)
+}
+
+test "transverse cut-on scales with diameter and temperature and rejects unresolved modes" {
+    let m=duct_mode(1.84118,0.085,0.36,550.0)
+    let small=duct_mode(1.84118,0.0425,0.18,550.0)
+    let hot=duct_mode(1.84118,0.085,0.36,660.0)
+    assert bounded(m.response.omega/(2.0*PI),3800.0,3900.0)
+    assert bounded(hot.response.omega/m.response.omega,1.1999,1.2001)
+    assert small.response.omega==2.0*m.response.omega
+    assert duct_mode(3.83171,0.02,0.1,600.0).gain==0.0
+}

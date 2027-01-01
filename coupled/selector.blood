@@ -16,9 +16,14 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 }
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
-    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo"]
+    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo","s1000r","s1000rr"]
     let config=std.sys.Fs.read_text("examples/live/collectors.json") ?? "[]"
     let headers=std.json.decode<Vec<HeaderSpec>>(config) ?? []
+    let data=std.sys.Fs.read_text("examples/live/radiation.json") ?? "[]"
+    let profiles=std.json.decode<Vec<Radiation>>(data) ?? {
+        std.sys.Stdio.eprintln("Ignoring malformed examples/live/radiation.json")
+        []
+    }
     let engines:Vec<Engine>=[]
     let motors:Vec<LiveEngine>=[]
     let slots:Vec<u64>=[]
@@ -51,13 +56,22 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         }
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
             else if name=="p60" {.Gtr} else if name=="mt10" {.Mt10}
-            else if name=="gallardo" {.Gallardo} else {.Standard}
+            else if name=="s1000rr" {.S1000rr} else if name=="s1000r" {.S1000r} else if name=="gallardo" {.Gallardo} else {.Standard}
         let motor=if custom {start_live(e,vehicle)} else {tuned_live(e,vehicle,voice_for(name))}
+        if custom {motor.stage.ear.engine=1.1}
+        let key=if custom {"custom:${e.name}"} else {name}
+        for j in 0..profiles.len() {
+            if profiles[j].engine!=key {continue}
+            if !apply_radiation(mut motor,e,profiles[j]) {
+                std.sys.Stdio.eprintln("Ignoring out-of-range radiation profile for $key")
+            }
+            break
+        }
         install_headers(mut motor,e,name,headers)
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
         engines.push(move e)
-        slots.push(i+1)
+        slots.push(if custom {10} else if i>=9 {i+2} else {i+1})
     }
     .Some(Selector {gearbox:manual_shifts(),engines:move engines,motors:move motors,slots:move slots,
         active:initial,previous:initial,fade:FADE_FRAMES,tail:Vec.filled(LIVE_FRAMES*2,0.0)})
@@ -102,8 +116,14 @@ fn switch_to(mut s:Selector, next:u64) {
     for i in 0..HISTORY {
         s.motors[next].stage.history[i]=s.motors[s.active].stage.history[i]
     }
+    for i in 0..(2*HISTORY) {
+        s.motors[next].stage.field.arrivals[i]=s.motors[s.active].stage.field.arrivals[i]
+    }
+    s.motors[next].stage.field.ready=false
     s.motors[next].stage.bore.travel=s.motors[s.active].stage.bore.travel
     s.motors[next].stage.room=s.motors[s.active].stage.room
+    s.motors[next].stage.bay=s.motors[s.active].stage.bay
+    s.motors[next].stage.tail=s.motors[s.active].stage.tail
     s.motors[next].stage.pass=s.motors[s.active].stage.pass
     s.motors[next].parts=hardware(s.engines[next])
     s.motors[next].line=quiet_driveline()
@@ -145,11 +165,11 @@ fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     let position=(input/1000)%10
     let cockpit=position==1
     if held {clutch_pedal(mut s.motors[s.active].road,true)}
-    let selected=((input/100)%10).to_u64()
+    let selected=((input/100)%10+10*(input/100000000)).to_u64()
     switch_to(mut s,selected)
     let a=s.active
     if selected==a {
-        s.motors[a].road.assist=(s.motors[a].road.vehicle==.Mt10)!=(input/10000000==1)
+        s.motors[a].road.assist=(s.motors[a].road.vehicle==.Mt10)!=((input/10000000)%10==1)
     }
     set_scene(mut s.motors[a].stage,position,room)
     s.motors[a].cabin.inside=cockpit
@@ -191,6 +211,10 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
     }
     let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
     let meter=new_meter()
+    // Preload a separate bank for controlled runs. The parked/road state
+    // and its propagation tails are frozen until the measurement ends.
+    let .Some(bench)=load_selector(text,options) else {return 2}
+    let was_running=false
     let status=LiveHost.open(s.active)
     if status!=0 {
         std.sys.Stdio.eprintln("Live mode needs Windows and a 48 kHz stereo playback device (host error $status)")
@@ -205,10 +229,37 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
             for j in 0..s.motors.len() {s.motors[j].stage.target[i]=level}
         }
         let a=s.active
+        let remaining=LiveHost.fly(-1)
+        if remaining>0 {
+            if remaining==PASS_BLOCKS.to_i32() {
+                begin_pass(mut bench.motors[a],pass_controls())
+                // Let the previous scene fade into the flight time before
+                // the first wave reaches the microphones.
+                live_block(s.engines[a],mut s.motors[a],s.motors[a].shaft.plate,mut s.tail)
+            }
+            instrument_readings(mut bench.motors[a],s.engines[a])
+            let _discard=LiveHost.panel(bench.motors[a].panel.data.view_of())
+            live_block(s.engines[a],mut bench.motors[a],1.0,mut pcm)
+            if remaining==PASS_BLOCKS.to_i32() {
+                for i in 0..pcm.len() {pcm[i]+=s.tail[i]*(1.0-i.to_f64()/pcm.len().to_f64())}
+            }
+            meter_block(mut meter,pcm)
+            LiveHost.meter(meter.values.view_of())
+            let c=bench.motors[a].stage.field.config
+            if LiveHost.write(pcm.view_of(),bench.motors[a].stage.stems.view_of(),
+                c.rpm,1.0,false,6,c.speed_kmh,1.0,0,a)!=0 {return 3}
+            let _tick=LiveHost.fly(-remaining-1)
+            was_running=true
+            continue
+        }
         instrument_readings(mut s.motors[a],s.engines[a])
         let action=LiveHost.panel(s.motors[a].panel.data.view_of())
         hardware_input(mut s.motors[a],s.engines[a].redline_rpm,action)
         selected_block(mut s,input,mut pcm)
+        if was_running {
+            for i in 0..pcm.len() {pcm[i]*=i.to_f64()/pcm.len().to_f64()}
+            was_running=false
+        }
         if s.motors[s.active].stage.room==3 {
             let oval=s.motors[s.active].stage.oval
             let pos=oval_position(oval.metres)
@@ -255,7 +306,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
-        assert s.engines.len()==9 && s.active==4
+        assert s.engines.len()==11 && s.active==4
         assert !s.motors[0].crossover && s.motors[3].road.vehicle==.Lfa && s.motors[4].crossover
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         s.motors[4].road.velocity=24.0
@@ -339,16 +390,16 @@ test "launch Gallardo has two even-fire banks, its own intake and a six-speed dr
     }
 }
 
-test "custom launch keeps the last selector digit separate from the Gallardo and view" {
+test "custom launch keeps the extended selector index separate from the Gallardo and view" {
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v10.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
-        assert s.active==9 && s.slots[9]==10 && s.motors[9].road.vehicle==.Standard
+        assert s.active==11 && s.slots[11]==10 && s.motors[11].road.vehicle==.Standard
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         for i in 0..7 {selected_block(mut s,1800,mut pcm)}
         assert s.active==8 && s.motors[8].road.vehicle==.Gallardo && s.motors[8].cabin.inside
-        for i in 0..7 {selected_block(mut s,900,mut pcm)}
-        assert s.active==9 && !s.motors[9].cabin.inside
+        for i in 0..7 {selected_block(mut s,100000100,mut pcm)}
+        assert s.active==11 && !s.motors[11].cabin.inside
     }
 }
 
@@ -388,10 +439,10 @@ test "quickshift override works on every preset without changing the listening s
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
-        let choices:Vec<i32>=[0,1,2,3,4,5,6,7,8]
+        let choices:Vec<i32>=[0,1,2,3,4,5,6,7,8,9,10]
         for j in 0..choices.len() {
             let i=choices[j].to_u64()
-            let key=choices[j]*100+1000000
+            let key=(choices[j]%10)*100+(choices[j]/10)*100000000+1000000
             let override:i32=if i==7 {0} else {10000000}
             for k in 0..8 {selected_block(mut s,key+override,mut pcm)}
             assert s.active==i && s.motors[i].road.assist
@@ -416,5 +467,21 @@ test "quickshift override works on every preset without changing the listening s
             assert !s.motors[i].road.assist && s.motors[i].road.quick==.Off
             assert clutch_open(s.motors[i].road)
         }
+    }
+}
+
+test "BMW S 1000 R uses even firings and the measured-run gearing" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/s1000r.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let a=s.active
+        assert s.slots[a]==11 && s.motors[a].road.vehicle==.S1000r
+        for i in 0..4 {assert s.engines[a].cylinders[i].fire_deg==180.0*i.to_f64()}
+        let rpm=107.0/3.6*ratio(1,.S1000r)*30.0/(PI*s.motors[a].road.radius)
+        assert bounded(rpm,10253.0,10255.0)
+        assert bounded(s1000r_torque(11000.0)*11000.0*PI/30000.0,117.9,118.1)
+        let pcm=Vec.filled(2*LIVE_FRAMES,0.0)
+        selected_block(mut s,902,mut pcm)
+        assert s.active==a && !s.motors[a].road.assist
     }
 }

@@ -1,0 +1,148 @@
+namespace rugir.coupled
+
+// The chamber shares the offline gas property polynomials. Only the
+// reduced valve characteristic assumes gamma=4/3.
+struct Chamber {
+    temp:f64, mass:f64, fresh:f64, energy:f64, volume:f64, firing:f64,
+    reference:f64, air:f64, residual:f64, pressure:f64, enthalpy_flux:f64, inlet:f64
+}
+
+fn chamber_state() -> Chamber {
+    Chamber {temp:0.0,mass:0.0,fresh:0.0,energy:0.0,volume:0.0,firing:0.0,
+        reference:1.0,air:0.0,residual:0.0,pressure:0.0,enthalpy_flux:0.0,inlet:0.0}
+}
+
+// Isentropic nozzle. z=(pd/pu)^(1/4) reaches 2/(gamma+1) at choking.
+fn live_nozzle(p:f64,rt:f64,down:f64,a:f64) -> f64 {
+    if a<=0.0 || down>=p {return 0.0}
+    let z=std.num.max(6.0/7.0,std.f64.sqrt(std.f64.sqrt(down/p)))
+    a*p*z*z*z*std.f64.sqrt(8.0*(1.0-z)/rt)
+}
+
+// Match the signed nozzle flux to the outgoing characteristic
+// p_port = p_closed + impedance * mdot. The root is bracketed between
+// zero flow and the lesser of free discharge and pressure equalization.
+fn port_flux(pc:f64,rtc:f64,p:f64,rt:f64,a:f64,z:f64) -> f64 {
+    if a<=0.0 || pc==p {return 0.0}
+    let sign=if pc>p {1.0} else {-1.0}
+    let free=if pc>p {live_nozzle(pc,rtc,p,a)} else {live_nozzle(p,rt,pc,a)}
+    let lo=0.0
+    let hi=std.num.min(free,std.f64.abs(pc-p)/z)
+    for j in 0..9 {
+        let v=0.5*(hi+lo)
+        let face=p+sign*z*v
+        let m=if pc>p {live_nozzle(pc,rtc,face,a)} else {live_nozzle(face,rt,pc,a)}
+        if m>v {lo=v} else {hi=v}
+    }
+    sign*0.5*(lo+hi)
+}
+
+// Warm-start the caloric inversion at the preceding sample. The
+// derivative of internal energy at fixed composition is cp - R.
+fn chamber_temperature(guess:f64,specific:f64,y:f64) -> f64 {
+    let t=guess
+    for j in 0..3 {
+        let change=(specific-utherm(t,y))/(cap(t,y)-rg(y))
+        t=clamp(t+change,100.0,4200.0)
+        if std.f64.abs(change)<1e-6 {break}
+    }
+    t
+}
+
+fn chamber_step(mut g:Chamber,e:Engine,phase:f64,inlet:f64,ai:f64,
+    back:f64,rt_pipe:f64,burnt_pipe:f64,ae:f64,z:f64,heat:f64,fuel:f64,burn_air:f64) -> f64 {
+    let bore=e.bore_mm*0.001
+    let stroke=e.stroke_mm*0.001
+    let crown=area(bore)
+    let v=volume(bore,stroke,e.rod_mm*0.001,crown*stroke/(e.compression_ratio-1.0),phase-180.0)
+    let ambient_rt=rg(0.0)*e.intake.air_temp_k
+    if g.mass==0.0 {
+        g.volume=v
+        g.mass=e.intake.ambient_pa*v/ambient_rt
+        g.fresh=g.mass
+        g.temp=e.intake.air_temp_k
+        g.pressure=e.intake.ambient_pa
+        g.energy=g.mass*utherm(g.temp,0.0)
+    }
+    // Midpoint pressure work. Solve the implicit endpoint temperature
+    // before adding heat, so the motored stroke is reversible.
+    let dv=v-g.volume
+    let y0=1.0-g.fresh/g.mass
+    let work_factor=0.5*rg(y0)*dv/v
+    let target=(g.energy-0.5*g.pressure*dv)/g.mass
+    let t=g.temp
+    for j in 0..2 {
+        t=clamp(t+(target-utherm(t,y0)-work_factor*t)/(cap(t,y0)-rg(y0)+work_factor),100.0,4200.0)
+    }
+    g.energy-=0.5*(g.pressure+g.mass*rg(y0)*t/v)*dv
+    g.firing=g.firing*t/g.temp+heat
+    g.volume=v
+    g.mass+=fuel
+    g.fresh=std.num.max(0.0,g.fresh-burn_air)
+    g.energy+=heat+fuel*FUEL_REFERENCE
+    let y=1.0-g.fresh/g.mass
+    let gas_r=rg(y)
+    if heat>0.0 || fuel>0.0 {t=chamber_temperature(t,g.energy/g.mass,y)}
+    let wall=e.combustion.wall_h_w_m2k*(2.0*crown+4.0*v/bore)/LIVE_RATE
+    let cv=cap(t,y)-gas_r
+    let q=wall*(t-e.combustion.wall_temp_k)/(1.0+wall/(g.mass*cv))
+    g.energy-=q
+    t=clamp(t-q/(g.mass*cv),100.0,4200.0)
+    g.firing/=1.0+wall/(g.mass*cv)
+    let rt=t*gas_r
+    let pressure=g.mass*rt/v
+    let input=if inlet>pressure {live_nozzle(inlet,ambient_rt,pressure,ai)}
+        else {-live_nozzle(pressure,rt,inlet,ai)}
+    let output=port_flux(pressure,rt,back,rt_pipe,ae,z)
+    // Bound emptying and filling at the current integration resolution.
+    let limit=g.mass*LIVE_RATE*0.15
+    let rate=std.num.max(1.0,(std.f64.abs(input)+std.f64.abs(output))/limit)
+    input/=rate
+    output/=rate
+    let incoming=std.num.max(input,0.0)+std.num.max(-output,0.0)*(1.0-burnt_pipe)
+    let outgoing=std.num.max(output,0.0)+std.num.max(-input,0.0)
+    let retained=1.0-outgoing/(g.mass*LIVE_RATE)
+    g.inlet=input
+    let h=enthal(t,y)
+    g.enthalpy_flux=output*(if output>0.0 {h} else {4.0*rt_pipe})
+    g.energy+=(input*(if input>0.0 {enthal(e.intake.air_temp_k,0.0)} else {h})-g.enthalpy_flux)/LIVE_RATE
+    g.firing*=std.num.max(0.0,1.0-4.0*(1.0-retained)/3.0)
+    g.mass+=(input-output)/LIVE_RATE
+    g.fresh=std.num.min(g.mass,g.fresh*retained+incoming/LIVE_RATE)
+    let composition=1.0-g.fresh/g.mass
+    g.temp=if input!=0.0 || output!=0.0 {chamber_temperature(t,g.energy/g.mass,composition)} else {t}
+    g.pressure=g.mass*rg(composition)*g.temp/v
+    output
+}
+
+test "fast valve agrees with offline characteristic in forward and reverse flow" {
+    for j in 0..3 {
+        let pc=if j==0 {80000.0} else if j==1 {135000.0} else {400000.0}
+        let reference=valve_face(pc,1000.0,1.0,1.0,101325.0,800.0,0.0,0.0001,0.001)
+        let m=port_flux(pc,rg(1.0)*1000.0,101325.0,rg(1.0)*800.0,0.0001,snd(800.0,1.0)/0.001)
+        assert bounded(m/reference.m,0.90,1.10)
+    }
+    assert live_nozzle(400000.0,300000.0,100000.0,0.001)==live_nozzle(400000.0,300000.0,50000.0,0.001)
+    assert port_flux(300000.0,300000.0,101325.0,250000.0,0.0,500000.0)==0.0
+}
+
+test "a closed adiabatic chamber conserves work and an open valve exports mass and enthalpy" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        e.combustion.wall_h_w_m2k=0.0
+        let g=chamber_state()
+        let p=e.intake.ambient_pa
+        let rt=rg(1.0)*700.0
+        let _start=chamber_step(mut g,e,0.0,p,0.0,p,rt,1.0,0.0,550000.0,0.0,0.0,0.0)
+        let energy=g.energy
+        let mass=g.mass
+        for j in 1..361 {
+            let flow=chamber_step(mut g,e,j.to_f64(),p,0.0,p,rt,1.0,0.0,550000.0,0.0,0.0,0.0)
+            assert flow==0.0 && g.mass==mass
+        }
+        assert std.f64.abs(energy-g.energy)<1e-9
+        let flow=chamber_step(mut g,e,360.0,p,0.0,p,rt,1.0,0.0005,550000.0,500.0,0.0,0.0)
+        assert flow>0.0 && std.f64.abs(mass-g.mass-flow/LIVE_RATE)<1e-15
+        assert std.f64.abs(energy+500.0-g.energy-g.enthalpy_flux/LIVE_RATE)<1e-9
+    }
+}

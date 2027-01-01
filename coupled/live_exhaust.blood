@@ -24,19 +24,25 @@ fn listen_at(line:Vec<f64>, at:u64, tap:MicTap) -> f64 {
 }
 
 struct LiveBank {
+    radial:DuctMode,dipole:DuctMode,
+    layer:ShearLayer, merging:Eddy, collector_pa:f64, edge_pa:f64, entropy_pa:f64,
+    hot_flux:f64, inlet_temp:f64, feed:Inflow, pocket:GasCell, collector_gas:GasCell, chamber_gas:GasCell, pipe_gas:GasCell,
+    shear:Eddy, plume:Vec<JetZone>, chamber_in:f64, pipe_in:f64, chamber:f64, temperature:f64,
     flow:f64, low:f64, dc:f64, bypass:f64, filtered:f64, cutoff:f64,
     collector:HeaderResonance, silencer:HeaderResonance,
     arrivals:Vec<f64>, path:Vec<f64>, left:MicTap, right:MicTap, level:f64
 }
 
-fn create_bank(b:Exhaust, air:f64) -> LiveBank {
+fn create_bank(b:Exhaust, air:f64,index:u64) -> LiveBank {
     // Effective collector neck and a quarter-wave silencer mode. These
     // approximate the low end missing from the simplified blowdown model.
     let c=snd(b.gas_temp_k,1.0)
     let neck=b.length_m+0.6*b.diameter_m
     let helmholtz=c/(2.0*PI)*std.f64.sqrt(area(b.diameter_m)/(0.001*b.collector_volume_l*neck))
     let dt=1.0/LIVE_RATE
-    LiveBank {flow:0.0,low:0.0,dc:0.0,bypass:0.0,filtered:0.0,
+    LiveBank {radial:duct_mode(3.83171,b.chamber_id,b.chamber_m,c),
+        dipole:duct_mode(1.84118,b.chamber_id,b.chamber_m,c),layer:shear_layer(b.gas_temp_k),merging:eddy(57001+7919*index),
+        collector_pa:0.0,edge_pa:0.0,entropy_pa:0.0,hot_flux:0.0,inlet_temp:b.gas_temp_k,feed:no_flow(),pocket:gas_cell(),collector_gas:gas_cell(),chamber_gas:gas_cell(),pipe_gas:gas_cell(),shear:eddy(31013+7919*index),plume:free_jet(13007+7919*index),chamber_in:0.0,pipe_in:0.0,chamber:b.gas_temp_k,temperature:b.gas_temp_k,flow:0.0,low:0.0,dc:0.0,bypass:0.0,filtered:0.0,
         cutoff:lowpass_coeff(std.num.min(1600.0,b.muffler_cutoff_hz),LIVE_RATE),
         collector:header_resonance(clamp(helmholtz,80.0,650.0),2.1,0.48,dt),
         silencer:header_resonance(clamp(c/(4.0*b.length_m),65.0,500.0),2.4,0.40,dt),
@@ -96,6 +102,28 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
     for i in 0..motor.banks.len() {
         let flow=motor.banks[i].flow
         let sample=outlet(mut motor.banks[i],flow,motor.pipes.muffled[i],target)
+        let n=e.cylinders.len()
+        let exit=n+motor.banks.len()+2*i+1
+        let noise=flow_sound(mut motor.banks[i],e.exhaust_banks[i],e.intake.ambient_pa,
+            motor.pipes.tubes[n+i].speed,motor.pipes.tubes[exit].speed)
+        // The expansion source must propagate through the muffler and
+        // tailpipe before the existing radiation boundary can emit it.
+        motor.pipes.forward[(exit-1)*SLOTS+at]+=noise.0
+        motor.pipes.forward[(n+i)*SLOTS+at]+=motor.banks[i].collector_pa
+        let modes=transverse(mut motor.banks[i],e.exhaust_banks[i],motor.pipes.in_f[n+i])
+        motor.pipes.forward[exit*SLOTS+at]+=modes+motor.banks[i].edge_pa+motor.banks[i].entropy_pa
+        sample+=noise.1
+        if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {
+            let j=8*n+7*i
+            sample_probe(mut motor.stats.probes[j],motor.banks[i].collector_pa)
+            sample_probe(mut motor.stats.probes[j+1],noise.0)
+            sample_probe(mut motor.stats.probes[j+2],noise.1/0.009)
+            sample_probe(mut motor.stats.probes[j+3],motor.banks[i].entropy_pa)
+            sample_probe(mut motor.stats.probes[j+4],modes)
+            sample_probe(mut motor.stats.probes[j+5],sample)
+            sample_probe(mut motor.stats.probes[j+6],motor.banks[i].edge_pa)
+        }
+        motor.stage.field.outlets[i]=sample
         motor.banks[i].path[at]=sample
         let b=motor.banks[i]
         left+=listen_at(b.path,at,b.left)
@@ -133,5 +161,67 @@ test "live V12 exhaust impulse stays in its bank unless the crossover is enabled
                 if bank==0 {assert left>right} else {assert right>left}
             }
         }
+    }
+}
+
+fn flow_sound(mut bank:LiveBank,b:Exhaust,p:f64,header_c:f64,c:f64) -> (f64,f64) {
+    let f=bank.feed
+    bank.feed=no_flow()
+    let cross=area(b.diameter_m)
+    let chamber=area(b.chamber_id)
+    let temp=bank.temperature
+    let rho=p/(rg(1.0)*temp)
+    let chamber_rho=p/(rg(1.0)*bank.chamber)
+    let header_rho=p/(rg(1.0)*bank.inlet_temp)
+    let upstream=discharge(mut bank.collector_gas,f.mass,header_rho,
+        0.001*b.collector_volume_l+b.start_m*cross,cross,header_c)
+    transport(mut bank.collector_gas,f.mass,upstream,f.energy+mixing_loss(f),
+        b.diameter_m,header_rho,bank.inlet_temp)
+    // Borda-Carnot expansion loss per unit mass = (U1-U2)^2/2.
+    let shear=bank.collector_gas.speed*(1.0-cross/chamber)
+    let middle=discharge(mut bank.chamber_gas,upstream,chamber_rho,
+        b.chamber_m*cross,cross,snd(bank.chamber,1.0))
+    bank.chamber_in+=upstream
+    bank.pipe_in+=middle
+    transport(mut bank.chamber_gas,upstream,middle,upstream*(bank.collector_gas.k+0.5*shear*shear),
+        b.chamber_id,chamber_rho,bank.chamber)
+    if chamber>cross {
+        // Annular stagnant volume around the through-flowing core.
+        bank.pocket.mass=chamber_rho*b.chamber_m*(chamber-cross)
+        let gap=0.5*(b.chamber_id-b.diameter_m)
+        bank.pocket.k=evolve_k(bank.pocket.k,0.0,gap)
+        let diffusivity=0.54772*gap*std.f64.sqrt(bank.chamber_gas.k+bank.pocket.k)
+        exchange_k(mut bank.chamber_gas,mut bank.pocket,
+            chamber_rho*PI*b.diameter_m*b.chamber_m*diffusivity/gap)
+    }
+    let out=discharge(mut bank.pipe_gas,middle,rho,
+        (b.length_m-b.start_m-b.chamber_m)*cross,cross,c)
+    transport(mut bank.pipe_gas,middle,out,middle*bank.chamber_gas.k,b.diameter_m,rho,temp)
+    let u=bank.pipe_gas.speed
+    let mix=eddy_sample(mut bank.shear,shear,b.diameter_m,bank.chamber_gas.k)
+    let jet=jet_pressure(mut bank.plume,u,bank.pipe_gas.k,b.outlet_diameter_m,rho,c,b.microphone_distance_m)
+    let transmission=2.0*cross/(cross+chamber)
+    flow_sources(mut bank,b,chamber_rho,f,mix)
+    let source=chamber_rho*shear*mix
+    (transmission*source,0.009*jet)
+}
+
+test "a pressure impulse alone cannot supply gas or turbulence to an exhaust bank" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let motor=start_live(e,.Standard)
+        drive_primary(mut motor,0,e.cylinders[0].bank,1.0,0.0)
+        for j in 0..600 {
+            let _pair=live_exhaust(e,mut motor)
+            motor.sources[0].exhaust_flow=0.0
+        }
+        for i in 0..motor.banks.len() {
+            assert motor.banks[i].collector_gas.speed==0.0 && motor.banks[i].pipe_gas.k==0.0
+        }
+        collect(mut motor.banks[0].feed,0.00005,12.0,80.0)
+        for j in 0..600 {let _pair=live_exhaust(e,mut motor)}
+        assert motor.banks[0].pipe_gas.k>0.0 && motor.banks[0].plume[2].speed>0.0
+        assert motor.banks[1].plume[0].speed==0.0 && motor.banks[1].pipe_gas.k==0.0
+        assert motor.banks[0].pipe_in>0.0 && motor.banks[0].pipe_in<=motor.banks[0].chamber_in
     }
 }
