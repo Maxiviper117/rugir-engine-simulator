@@ -1,7 +1,42 @@
 namespace rugir.coupled
 
-struct WaveState {mean:f64,a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64}
-fn quiet_wave() -> WaveState {WaveState {mean:0.0,a:0.0,b:0.0,c:0.0,d:0.0,e:0.0,f:0.0,g:0.0,h:0.0}}
+struct WaveState {cells:Vec<f64>,mean:f64,a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64}
+fn quiet_wave() -> WaveState {WaveState {cells:[],mean:0.0,a:0.0,b:0.0,c:0.0,d:0.0,e:0.0,f:0.0,g:0.0,h:0.0}}
+
+fn staged_wave(t:Tube) -> WaveState {
+    let w=quiet_wave()
+    // Size once for a design characteristic displacement of one third
+    // of the cold travel time. Reserve one causal sample for the line.
+    w.cells=Vec.filled(2*(t.delay/3),0.0)
+    move w
+}
+
+// Each spatial increment consumes one look-ahead sample from the duct
+// delay. Deposit the signed flux once into the early or late time bin,
+// retaining the balance in the centre. Storing scheduled contributions
+// also conserves pressure if the mean or step changes between samples.
+fn nonlinear_line(mut w:WaveState,input:f64,k:f64) -> f64 {
+    let count=w.cells.len()/2
+    if count==0 {return input}
+    let step=k/count.to_f64()
+    let x=input
+    for j in 0..count {
+        let p=x-w.mean
+        let flux=wave_flux(std.f64.abs(p),step)
+        let ready=w.cells[2*j]
+        let next=w.cells[2*j+1]+x
+        if p>=0.0 {
+            w.cells[2*j]=next-flux
+            w.cells[2*j+1]=0.0
+            x=ready+flux
+        } else {
+            w.cells[2*j]=next+flux
+            w.cells[2*j+1]= -flux
+            x=ready
+        }
+    }
+    x
+}
 
 // Local gas properties are frozen over one live block. Kirchhoff wide
 // tube attenuation at 500 Hz, scaled by the diffusion operator below.
@@ -54,24 +89,52 @@ fn interpolate_wave(a:f64,b:f64,c:f64,d:f64,x:f64) -> f64 {
 fn propagate_wave(buf:Vec<f64>,at:u64,i:u64,t:Tube,u:f64,fs:f64,mut w:WaveState) -> f64 {
     let scale=t.speed/(t.speed+u)
     let delay=std.num.max(1.0,(t.delay.to_f64()+t.fraction)*scale)
-    let m=std.f64.floor(delay).to_u64()
-    let f=delay-m.to_f64()
+    let remaining=std.num.max(1.0,delay-(w.cells.len()/2).to_f64())
+    let m=std.f64.floor(remaining).to_u64()
+    let f=remaining-m.to_f64()
     let k=at+SLOTS-m
     let base=i*SLOTS
     let b=buf[base+k%SLOTS]
     let c=buf[base+(k-1)%SLOTS]
     let x=b+f*(c-b)
-    if m>=3 {
+    if m>=2 {
         let a=buf[base+(k+1)%SLOTS]
         let d=buf[base+(k-2)%SLOTS]
-        let now=interpolate_wave(a,b,c,d,f)
-        let past=interpolate_wave(b,c,d,buf[base+(k-3)%SLOTS],f)
-        let next=interpolate_wave(buf[base+(k+2)%SLOTS],a,b,c,f)
-        x=w.mean+steepen(past-w.mean,now-w.mean,next-w.mean,t.beta*delay*scale)
+        x=interpolate_wave(a,b,c,d,f)
     }
     // Separate the slowly varying through-flow from acoustic steepening.
     w.mean+=(x-w.mean)/(0.05*fs)
+    x=nonlinear_line(mut w,x,t.beta*delay*scale)
     t.gain*wall_wave(mut w,x,t.loss*scale,fs)
+}
+
+test "nonlinear propagation converges to pre-shock characteristics at 48 96 and 192 kHz" {
+    let prev=0.02
+    for j in 0..3 {
+        let fs=48000.0*(1<<j).to_f64()
+        let w=quiet_wave()
+        let shift=0.00015*fs
+        let count=std.f64.floor(shift+1.0).to_u64()
+        w.cells=Vec.filled(2*count,0.0)
+        let omega=2.0*PI*400.0/fs
+        let error=0.0
+        let norm=0.0
+        let sum=0.0
+        let period=fs.to_u64()/400
+        for i in 0..(2*period) {
+            let y=nonlinear_line(mut w,std.f64.sin(i.to_f64()*omega),shift)
+            if i<period {continue}
+            let exact=0.0
+            for k in 0..32 {exact=std.f64.sin(((i-count).to_f64()+shift*exact)*omega)}
+            error+=(y-exact)*(y-exact)
+            norm+=exact*exact
+            sum+=y
+        }
+        let relative=std.f64.sqrt(error/norm)
+        assert relative<prev && std.f64.abs(sum)<1e-8
+        prev=relative
+    }
+    assert prev<0.002
 }
 
 test "wall attenuation follows the square root law across sample rates" {
@@ -99,7 +162,7 @@ test "fractional retarded transport converges toward the analytical travelling w
         let fs=LIVE_RATE*(1<<j).to_f64()
         let t=tube(0.12345,0.04,800.0,0.0,fs,101325.0)
         let buf:Vec<f64>=Vec.filled(SLOTS,0.0)
-        let w=quiet_wave()
+        let w=staged_wave(t)
         let error=0.0
         let omega=2.0*PI*6000.0
         for i in 0..2048 {

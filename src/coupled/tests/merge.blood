@@ -113,6 +113,24 @@ test "merge impedance builds over residence time and excludes downstream loads" 
     assert m.drive==0.0 && m.available==0.0
 }
 
+test "reactive merge returns stored energy with signed flow" {
+    let t=tube(0.25,0.05,700.0,0.0,LIVE_RATE,101325.0)
+    let m=new_merge(7)
+    let up=3.0*t.admittance
+    let balance=0.0
+    for i in 0..512 {
+        excite_merge(mut m,no_flow(),t)
+        merge_momentum(mut m,t,up)
+        let x=if i==0 {1000.0} else {0.0}
+        let p=junction(up*x+merge_incident(m,t,0.0),up+m.adm)
+        merge_output(mut m,p,0.0)
+        let y=p+m.jump
+        balance+=up*(x*x-(p-x)*(p-x))-t.admittance*y*y
+        assert std.f64.abs(balance-0.25*m.reactance*m.memory*m.memory)<1e-8
+    }
+    assert std.f64.abs(balance)<1e-8
+}
+
 test "grouped headers retain mass in the secondary until it discharges" {
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?

@@ -1,5 +1,29 @@
 namespace rugir.coupled
 
+@derive(Copy)
+struct Lip {force:f64}
+fn quiet_lip() -> Lip {Lip {force:0.0}}
+
+// Compact axial force from advected momentum at a pulsating opening.
+// Acoustic volume acceleration is already emitted by flow_mouth. Use
+// only the convective excess, with no outward jet during reversal.
+fn lip_pressure(mut lip:Lip,u:f64,du:f64,d:f64,rho:f64,c:f64,r:f64) -> f64 {
+    let outward=if u>0.0 {clamp(u+du,0.0,c)} else {0.0}
+    let force=rho*area(d)*(outward*outward-u*u)
+    // Average over an aperture crossing time before differentiating.
+    let change=(force-lip.force)/(1.0+LIVE_RATE*d/c)
+    lip.force+=change
+    change*LIVE_RATE/(4.0*PI*c*r)
+}
+
+test "lip dipole requires discharge and vanishes in steady flow" {
+    let lip=quiet_lip()
+    assert lip_pressure(mut lip,0.0,90.0,0.05,0.6,500.0,1.0)==0.0
+    assert lip_pressure(mut lip,30.0,10.0,0.05,0.6,500.0,1.0)>0.0
+    for i in 0..500 {let _p=lip_pressure(mut lip,30.0,10.0,0.05,0.6,500.0,1.0)}
+    assert std.f64.abs(lip_pressure(mut lip,30.0,10.0,0.05,0.6,500.0,1.0))<1e-9
+}
+
 // Stationary ambient gas, no vehicle velocity. Each zone is a top-hat
 // round jet entraining quiescent fluid at constant reference density.
 struct JetZone {speed:f64, k:f64, eddies:Eddy}

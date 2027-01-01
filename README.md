@@ -30,6 +30,8 @@ make verify
 
 ## Live engines on Windows
 
+The F50-inspired V12 starts with straight pipes. Configure the catalyst, silencer, moving bypass and steel wall thickness per engine in [exhaust.json](examples/live/exhaust.json). See [live exhaust layout](docs/live-audio.md#live-exhaust-layout) for the defaults and how to restore the silenced V12.
+
 From the repository root in PowerShell, build once and launch the dashboard.
 
 ```powershell

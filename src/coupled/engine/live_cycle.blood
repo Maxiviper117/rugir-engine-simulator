@@ -71,8 +71,11 @@ fn allow_firing(mut c:LiveCycle,i:u64,fraction:f64) -> bool {
 
 // Keep some residual charge variation from the preceding firing. A weak
 // burn tends to release pressure later. Zero fuel must remain zero.
-fn trap_charge(mut c:LiveCycle,i:u64,power:f64,scatter:f64,mut seed:u64) {
-    let variation=0.42*c.variation[i]+0.90*live_noise(mut seed)
+fn trap_charge(mut c:LiveCycle,i:u64,power:f64,scatter:f64,residual:f64,mut seed:u64) {
+    // Trapped residual carries the preceding fluctuation. Independent
+    // innovations preserve its variance as the retained fraction changes.
+    let retained=clamp(residual,0.0,1.0)
+    let variation=retained*c.variation[i]+std.f64.sqrt(1.0-retained*retained)*live_noise(mut seed)
     c.variation[i]=variation
     c.released[i]=0.0
     // Low-frequency common mixture component plus retained per-cylinder
@@ -92,7 +95,7 @@ fn cycle_sample(table:Vec<f64>,phase:f64) -> f64 {
 }
 
 fn flex_crank(mut c:LiveCycle,torque:f64,inertia:f64) {
-    c.mean+=0.0015*(torque-c.mean)
+    c.mean+=live_alpha(0.0015)*(torque-c.mean)
     let accel=(torque-c.mean)/inertia-c.natural*(c.natural*c.twist+0.58*c.ripple)
     c.ripple=clamp(c.ripple+accel/LIVE_RATE,-6.0,6.0)
     c.twist+=c.ripple/LIVE_RATE
@@ -183,14 +186,14 @@ fn mixture(mut c:LiveCycle,r:Rev,d:Drive,manifold:f64) {
     let step=if c.cut {1.0/(0.36*LIVE_RATE)} else {-1.0/(recovery*LIVE_RATE)}
     c.cut_progress=clamp(c.cut_progress+step,0.0,1.0)
     // A hot lift leaves a short-lived fuel film and admits fresh air.
-    c.film+=0.00012*((if c.cut {0.0} else {manifold})-c.film)
+    c.film+=live_alpha(0.00012)*((if c.cut {0.0} else {manifold})-c.film)
     // Wall deposits evaporate more slowly than the fresh charge film.
-    c.deposits+=0.000032*((if c.cut {0.0} else {manifold*r.plate})-c.deposits)
+    c.deposits+=live_alpha(0.000032)*((if c.cut {0.0} else {manifold*r.plate})-c.deposits)
     // Charge left in the ports during a power cut gives the first few
     // firing cycles a short bark when torque returns.
     let interrupted=d.quick==.Up && shift_power(d)==0.0
-    c.restart+=(if interrupted {0.001} else {0.00048})*((if interrupted {manifold} else {0.0})-c.restart)
-    c.oxygen+=0.0006*((if c.cut {1.0} else {0.0})-c.oxygen)
+    c.restart+=live_alpha(if interrupted {0.001} else {0.00048})*((if interrupted {manifold} else {0.0})-c.restart)
+    c.oxygen+=live_alpha(0.0006)*((if c.cut {1.0} else {0.0})-c.oxygen)
 }
 
 fn overrun_fraction(c:LiveCycle) -> f64 {
@@ -347,6 +350,19 @@ test "in-gear lift tapers the exhaust across firings and still reaches zero fuel
     }
 }
 
+test "residual carries the preceding perturbation without creating fuel" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let c=reference_cycle(e)
+        c.variation[0]=0.75
+        let seed:u64=100
+        trap_charge(mut c,0,0.0,0.1,1.0,mut seed)
+        assert c.variation[0]==0.75 && c.fuel[0]==0.0
+        trap_charge(mut c,0,1.0,0.1,0.0,mut seed)
+        assert c.variation[0]!=0.75 && c.fuel[0]>0.0
+    }
+}
+
 test "partial cuts track requested torque without starving either alternating bank" {
     provide {std.sys.Host} {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/p60.json")?)?
@@ -359,7 +375,7 @@ test "partial cuts track requested torque without starving either alternating ba
             assert !allow_firing(mut c,i,0.0) && allow_firing(mut c,i,1.0)
             let burn=allow_firing(mut c,i,0.5)
             if burn {fired[bank]+=1.0}
-            trap_charge(mut c,i,if burn {1.0} else {0.0},0.05,mut seed)
+            trap_charge(mut c,i,if burn {1.0} else {0.0},0.05,0.1,mut seed)
             assert (c.fuel[i]>0.0)==burn
             assert std.f64.abs(fired[0]+fired[1]-0.5*(j+1).to_f64())<1.0
         }
@@ -372,7 +388,7 @@ test "fractional ignition, damped crank motion and finite hot deposits" {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
         let c=reference_cycle(e)
         let seed:u64=1547
-        trap_charge(mut c,0,1.0,0.10,mut seed)
+        trap_charge(mut c,0,1.0,0.10,0.1,mut seed)
         assert c.fuel[0]!=c.fuel[1] && c.variation[1]==0.0 && c.timing[0]!=0.0
         assert cycle_sample(c.fired,180.5)>c.fired[180] && cycle_sample(c.fired,180.5)<c.fired[181]
         assert cycle_sample(c.fired,375.0)==c.fired[360]

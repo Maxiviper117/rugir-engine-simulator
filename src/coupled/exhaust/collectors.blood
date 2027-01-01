@@ -62,8 +62,8 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
         a.header.adm.push(t.admittance)
         a.header.sum.push(0.0)
         a.bank_adm[j]+=t.admittance
-        a.waves.push(quiet_wave())
-        a.waves.push(quiet_wave())
+        a.waves.push(staged_wave(t))
+        a.waves.push(staged_wave(t))
         a.mean_flow.push(0.0)
         a.tubes.push(t)
         a.in_f.push(0.0)
@@ -82,7 +82,10 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
 
 fn setup_pipes(e:Engine) -> Acoustics {
     let a=create_acoustics(e,LIVE_RATE)
-    for i in 0..(2*a.tubes.len()) {a.waves.push(quiet_wave())}
+    for i in 0..a.tubes.len() {
+        a.waves.push(staged_wave(a.tubes[i]))
+        a.waves.push(staged_wave(a.tubes[i]))
+    }
     a.header.active=true
     a.header.disturbance=Vec.filled(e.cylinders.len(),0.0)
     let ids:Vec<u64>=[]

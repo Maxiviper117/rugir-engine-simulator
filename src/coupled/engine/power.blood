@@ -61,9 +61,9 @@ fn move_cams(mut b:Breathing,r:Rev,e:Engine) {
     let speed=r.rpm/e.redline_rpm
     let mid=clamp(1.0-5.0*(speed-0.55)*(speed-0.55),0.0,1.0)
     let target=if b.fixed_cams {0.0} else {mid*r.plate}
-    b.in_step=0.00028*(15.0*target-b.advance)
+    b.in_step=live_alpha(0.00028)*(15.0*target-b.advance)
     b.advance+=b.in_step
-    b.step=0.00021*(6.0*target-b.retard)
+    b.step=live_alpha(0.00021)*(6.0*target-b.retard)
     b.retard+=b.step
     // Shorter effective compression at late intake closure, plus a
     // high speed restriction from the integrated valve curtain area.

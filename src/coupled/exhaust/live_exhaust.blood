@@ -1,5 +1,8 @@
 namespace rugir.coupled
 
+@derive(std.Json)
+struct ExhaustLayout {engine:str,catalyst:bool,silencer:bool,bypass:bool,wall_mm:f64}
+
 // Each outlet is heard by both capsules. Distance here is relative to the
 // configured reference microphone, which already scales the waveguide output.
 @derive(Copy)
@@ -24,6 +27,8 @@ fn listen_at(line:Vec<f64>, at:u64, tap:MicTap) -> f64 {
 }
 
 struct LiveBank {
+    shell:Shell, tail:Shell, lip:Lip,
+    silencer:bool, valved:bool, wall_mm:f64,
     radial:DuctMode,dipole:DuctMode,
     layer:ShearLayer, edge_pa:f64, entropy_pa:f64,
     hot_flux:f64, inlet_temp:f64, feed:Inflow, pocket:GasCell, collector_gas:GasCell, chamber_gas:GasCell, pipe_gas:GasCell,
@@ -34,7 +39,9 @@ struct LiveBank {
 
 fn create_bank(b:Exhaust, air:f64,index:u64) -> LiveBank {
     let c=snd(b.gas_temp_k,1.0)
-    LiveBank {radial:chamber_mode(3.83171,b,c),
+    LiveBank {shell:pipe_shell(b.chamber_id,b.chamber_m,c),
+        tail:pipe_shell(b.diameter_m,b.length_m-b.start_m-b.chamber_m,c),lip:quiet_lip(),
+        silencer:true,valved:true,wall_mm:1.5,radial:chamber_mode(3.83171,b,c),
         dipole:chamber_mode(1.84118,b,c),layer:shear_layer(b.gas_temp_k),
         edge_pa:0.0,entropy_pa:0.0,hot_flux:0.0,inlet_temp:b.gas_temp_k,feed:no_flow(),pocket:gas_cell(),collector_gas:gas_cell(),chamber_gas:gas_cell(),pipe_gas:gas_cell(),shear:eddy(31013+7919*index),plume:free_jet(13007+7919*index),chamber_in:0.0,pipe_in:0.0,chamber:b.gas_temp_k,temperature:b.gas_temp_k,acoustic_u:0.0,bypass:0.0,filtered:0.0,
         cutoff:lowpass_coeff(std.num.min(1600.0,b.muffler_cutoff_hz),LIVE_RATE),
@@ -45,7 +52,7 @@ fn outlet(mut bank:LiveBank, radiated:f64, target:f64) -> f64 {
     // A moving valve crossfades continuously. Both paths run even at the
     // stops so reopening the valve never exposes stale filter history.
     let rate=if target>bank.bypass {0.0006} else {0.00018}
-    bank.bypass+=rate*(target-bank.bypass)
+    bank.bypass+=live_alpha(rate)*(target-bank.bypass)
     bank.filtered+=bank.cutoff*(radiated-bank.filtered)
     0.008*bank.filtered*(1.0-bank.bypass)+0.009*radiated*bank.bypass
 }
@@ -63,11 +70,14 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
         if motor.turbo.spec.enabled {
             turbine_load(mut motor.pipes.header.merges[i],motor.pipes.tubes[e.cylinders.len()+i],motor.turbo)
         }
+        let t=motor.pipes.tubes[e.cylinders.len()+i]
+        merge_momentum(mut motor.pipes.header.merges[i],t,motor.pipes.bank_adm[i]-t.admittance)
     }
     for g in 0..motor.pipes.header.bank.len() {
         let t=motor.pipes.tubes[motor.pipes.header.first+g]
         let f=motor.pipes.header.secondary[g].feed
         excite_merge(mut motor.pipes.header.secondary[g].source,f,t)
+        merge_momentum(mut motor.pipes.header.secondary[g].source,t,motor.pipes.header.adm[g]-t.admittance)
     }
     let _mix=advance_waveguide(e,mut motor.pipes,motor.sources,LIVE_RATE)
     let r=motor.shaft
@@ -78,10 +88,20 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
     let left=0.0
     let right=0.0
     for i in 0..motor.banks.len() {
-        let sample=outlet(mut motor.banks[i],motor.pipes.muffled[i],target)
+        let opening=if motor.banks[i].valved {target} else {0.0}
+        let sample=if motor.banks[i].silencer {outlet(mut motor.banks[i],motor.pipes.muffled[i],opening)}
+            else {0.009*motor.pipes.far[i]}
         let n=e.cylinders.len()
         let exit=n+motor.banks.len()+2*i+1
         let tube=motor.pipes.tubes[exit]
+        let spec=e.exhaust_banks[i]
+        let air=motor.inlet.rho
+        let sound=motor.inlet.sound
+        let wall=motor.banks[i].wall_mm
+        let distance=spec.microphone_distance_m
+        let shell=shell_pressure(mut motor.banks[i].shell,motor.pipes.in_f[exit-1]+motor.pipes.in_b[exit-1],wall,air,sound,distance)
+        let tail=shell_pressure(mut motor.banks[i].tail,motor.pipes.in_f[exit]+motor.pipes.in_b[exit],wall,air,sound,distance)
+        sample+=0.009*(shell+tail)
         let velocity=(motor.pipes.in_f[exit]-motor.pipes.backward[exit*SLOTS+at])*tube.admittance/tube.cross
         // The convected solution carries the mean. Only acoustic excursions
         // above that mean modulate the jet momentum at the lip.
@@ -222,10 +242,11 @@ fn flow_sound(mut bank:LiveBank,b:Exhaust,p:f64,header_c:f64,c:f64,du:f64,loss:f
     // A jet can convect outward only while gas is supplied.
     let outward=if u>0.0 {clamp(u+du,0.0,c)} else {0.0}
     let jet=jet_pressure(mut bank.plume,outward,bank.pipe_gas.k,b.outlet_diameter_m,rho,c,b.microphone_distance_m)
+    let impulse=lip_pressure(mut bank.lip,u,du,b.outlet_diameter_m,rho,c,b.microphone_distance_m)
     let transmission=2.0*cross/(cross+chamber)
     flow_sources(mut bank,b,chamber_rho,f,mix)
     let source=chamber_rho*shear*mix
-    (transmission*source,0.009*jet)
+    (transmission*source,0.009*(jet+impulse))
 }
 
 test "a pressure impulse alone cannot supply gas or turbulence to an exhaust bank" {

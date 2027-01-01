@@ -35,12 +35,6 @@ fn wave_flux(p:f64,k:f64) -> f64 {
     p-0.5/k
 }
 
-fn steepen(past:f64,p:f64,future:f64,k:f64) -> f64 {
-    let incoming=wave_flux(std.num.max(0.0,future),k)-wave_flux(std.num.max(0.0,-past),k)
-    let outgoing=if p>=0.0 {wave_flux(p,k)} else {-wave_flux(-p,k)}
-    p-outgoing+incoming
-}
-
 fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate)}
 
 // Plane-wave scattering: pressure is continuous at a junction, and the
@@ -48,6 +42,7 @@ fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate
 fn junction(weighted: f64, admittance: f64) -> f64 {2.0*weighted/admittance}
 
 struct Acoustics {
+    catalyst_enabled:bool,
     steps:Vec<AreaStep>,
     mean_flow:Vec<f64>, waves:Vec<WaveState>, prepared:bool, header:Collectors,
     tubes: Vec<Tube>,
@@ -103,7 +98,7 @@ fn create_acoustics(e: Engine, rate: f64) -> Acoustics {
         }
     }
     let total=tubes.len()
-    Acoustics {steps:Vec.filled(2*m,AreaStep {memory:0.0}),mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
+    Acoustics {catalyst_enabled:true,steps:Vec.filled(2*m,AreaStep {memory:0.0}),mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
         in_f:Vec.filled(total,0.0),in_b:Vec.filled(total,0.0),bank_sum:Vec.filled(m,0.0),bank_adm:move adm,
         far:Vec.filled(m,0.0),radiation_lp:Vec.filled(m,0.0),radiation_dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),
         muffler_coeff:move mufflers,reflect_coeff:move reflections,dc_coeff:lowpass_coeff(45.0,rate),cursor:0}
@@ -213,8 +208,11 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
             out+=a.header.merges[i].jump
             // Frequency-dependent catalyst loss and amplitude-dependent
             // dissipation in the hot gas. Neither stage can add energy.
-            a.header.catalyst[i]+=a.header.loss[i]*(out-a.header.catalyst[i])
-            out=(0.72*out+0.28*a.header.catalyst[i])/(1.0+0.0000008*std.f64.abs(out))
+            if a.catalyst_enabled {
+                a.header.catalyst[i]+=a.header.loss[i]*(out-a.header.catalyst[i])
+                out=0.72*out+0.28*a.header.catalyst[i]
+            }
+            out/=1.0+0.0000008*std.f64.abs(out)
         }
         a.forward[j*SLOTS+at]=out
         let radiated=resp.far
@@ -297,11 +295,14 @@ test "causal radiation has passive reflection and negative DC limit" {
 test "simple wave moves compression earlier and conserves integrated pressure" {
     for i in 1..5 {
         let p=i.to_f64()
-        let early=steepen(0.0,0.0,p,0.6)
-        let centre=steepen(0.0,p,0.0,0.6)
+        let w=quiet_wave()
+        w.cells=Vec.filled(2,0.0)
+        let early=nonlinear_line(mut w,p,0.6)
+        let centre=nonlinear_line(mut w,0.0,0.6)
         assert early>0.0 && centre>0.0 && std.f64.abs(early+centre-p)<1e-10
-        assert steepen(-p,0.0,0.0,0.6)== -early
-        assert steepen(p,p,p,0.6)==p
+        assert nonlinear_line(mut w,-p,0.6)==0.0
+        assert nonlinear_line(mut w,0.0,0.6)== -centre
+        assert nonlinear_line(mut w,0.0,0.6)== -early
     }
 }
 

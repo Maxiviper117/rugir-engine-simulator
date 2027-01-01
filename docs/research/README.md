@@ -15,6 +15,9 @@ Dates use the development machine's local calendar (UTC+02:00 for the January se
 | 2027-01-01 | [Airy noise during neutral revs](2027-01-01-neutral-revs.md) | Valve shear dominates the light-throttle rush. Lift-off has different contributors. |
 | 2027-01-01 | [Exhaust rasp on falling revs](2027-01-01-coast-rasp.md) | The LFA burst moves with pipe travel time. Three other engines show different patterns. |
 | 2027-01-01 | [Collector resistance during deceleration](2027-01-01-collector-residence.md) | Finite gas residence reduces the abrupt buzz. Includes neutral, back-drive and sample-rate checks. |
+| 2027-01-01 | [Rasp and sample-rate sensitivity](2027-01-01-rasp-and-rate.md) | Cycle averaging shows which harmonics disappeared. A controlled wave exposes a propagation error. |
+| 2027-01-01 | [F50 reference and short revs](2027-01-01-f50-reference.md) | Direct outlet pressure sharpens the attacks but leaves idle and decay comparatively smooth. |
+| 2027-01-01 | [Live exhaust changes and validation](2027-01-01-live-exhaust-validation.md) | All 12 engines completed neutral and second-gear runs at 48 kHz. Includes rate comparisons. |
 
 ## Reading the evidence
 

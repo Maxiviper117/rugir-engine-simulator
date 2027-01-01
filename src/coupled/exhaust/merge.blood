@@ -54,13 +54,14 @@ fn merge_stream(mut f:Inflow,a:MergeAxis,mass:f64,k:f64,u:f64) {
 // Compact series source between the common pressure node and its outlet.
 // The pressure jump is drive - resistance * outward acoustic volume flow.
 struct Merge {
+    reactance:f64, memory:f64,
     mixing_resistance:f64,
     eddies:Eddy, hydro:f64, drive:f64, resistance:f64, available:f64,
     work:f64, heat:f64, jump:f64, adm:f64
 }
 
 fn new_merge(seed:u64) -> Merge {
-    Merge {mixing_resistance:0.0,eddies:eddy(seed),hydro:0.0,drive:0.0,resistance:0.0,available:0.0,
+    Merge {reactance:0.0,memory:0.0,mixing_resistance:0.0,eddies:eddy(seed),hydro:0.0,drive:0.0,resistance:0.0,available:0.0,
         work:0.0,heat:0.0,jump:0.0,adm:0.0}
 }
 
@@ -99,14 +100,25 @@ fn excite_merge(mut m:Merge,f:Inflow,t:Tube) {
     m.drive=clamp(force/t.cross,-limit,limit)
 }
 
+// Equivalent opening from the bundle of incoming runners into the outlet.
+// Apply the local end correction only to the unresolved area contraction.
+// Signed acoustic flow can reverse without reversing the mean mixing loss.
+fn merge_momentum(mut m:Merge,t:Tube,ports:f64) {
+    let ratio=clamp(t.admittance/std.num.max(t.admittance,ports),0.0,1.0)
+    let length=opening_length(t.cross,ratio)
+    m.reactance=2.0*LIVE_RATE*length/(t.speed*t.admittance)
+    m.adm=1.0/(1.0/t.admittance+m.resistance+m.reactance)
+}
+
 // Norton correction to the sum of incident flows (before multiplying by 2).
 fn merge_incident(m:Merge,t:Tube,incoming:f64) -> f64 {
-    (m.adm-t.admittance)*incoming-0.5*m.adm*m.drive
+    (m.adm-t.admittance)*incoming-0.5*m.adm*(m.drive+m.reactance*m.memory)
 }
 
 fn merge_output(mut m:Merge,node:f64,incoming:f64) {
-    let q=m.adm*(node+m.drive-2.0*incoming)
-    m.jump=m.drive-m.resistance*q
+    let q=m.adm*(node+m.drive+m.reactance*m.memory-2.0*incoming)
+    m.jump=m.drive-m.resistance*q-m.reactance*(q-m.memory)
+    m.memory=if m.reactance>0.0 {2.0*q-m.memory} else {0.0}
     m.work=m.drive*q
     m.heat=m.resistance*q*q
 }

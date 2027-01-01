@@ -3,14 +3,18 @@ namespace rugir.coupled
 @derive(Copy)
 struct AreaStep {memory:f64}
 
+fn opening_length(cross:f64,ratio:f64) -> f64 {
+    let x=std.f64.sqrt(ratio)
+    0.82*std.f64.sqrt(cross/PI)*(1.0-x)*(1.0-0.33*x-0.40*ratio)
+}
+
 // Plane-wave matching with a series inertance for the evanescent field.
 // Jaouen & Chevillotte, coaxial discontinuity, thick-wall limit.
 // q is volume velocity to the right. Both ports see the same q.
 fn step_flux(mut state:AreaStep,l:Tube,r:Tube,incident:f64,mean:f64,fs:f64) -> f64 {
     let small=if l.cross<=r.cross {l} else {r}
     let ratio=small.cross/std.num.max(l.cross,r.cross)
-    let x=std.f64.sqrt(ratio)
-    let length=0.82*std.f64.sqrt(small.cross/PI)*(1.0-x)*(1.0-0.33*x-0.40*ratio)
+    let length=opening_length(small.cross,ratio)
     let mass=length/(small.speed*small.admittance)
     // Linearise the Borda-Carnot pressure loss about the mean mass
     // flux only when flow expands. No assumed contraction coefficient.

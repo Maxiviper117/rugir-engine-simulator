@@ -18,6 +18,14 @@ pub shareable extern service LiveHost {
 }
 
 const LIVE_RATE:f64=48000.0
+
+// Preserve the continuous pole of legacy 48 kHz control coefficients
+// when refining the solver clock. Block-rate thermal updates stay separate.
+fn live_alpha(a:f64) -> f64 {
+    if LIVE_RATE==48000.0 {return a}
+    1.0-std.f64.pow(1.0-a,48000.0/LIVE_RATE)
+}
+
 const LIVE_FRAMES:u64=480
 
 @derive(Copy)
@@ -133,7 +141,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         motor.inlet.boost=motor.turbo.shaft.boost
         fill_intake(mut motor.inlet,r,intake)
         let density=clamp((motor.inlet.pressure-0.2)/0.8,0.0,1.0)
-        motor.manifold+=0.00055*(0.63*r.plate+0.37*density-motor.manifold)
+        motor.manifold+=live_alpha(0.00055)*(0.63*r.plate+0.37*density-motor.manifold)
         let attack=std.num.max(0.0,r.plate-motor.manifold)
         let load=motor.road.load
         let cut=overrun_fraction(motor.cycle)
@@ -143,8 +151,6 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         read_pipes(mut motor.pipes)
         let breath=0.0
         let exhaust_spring=0.0
-        let idle_weight=clamp((1700.0-r.rpm)/750.0,0.0,1.0)
-        let overrun=(1.0-r.plate)*clamp((r.rpm-1500.0)/2000.0,0.0,1.0)
         for i in 0..n {
             let c=e.cylinders[i]
             let local_angle=motor.cycle.torsion.angle[i]*180.0/PI
@@ -154,7 +160,11 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             if phase<delta_local {
                 motor.panel.data[16+i]=motor.cycle.peak[i]
                 motor.cycle.peak[i]=0.0
-                let scatter=e.combustion.cycle_variation*(1.5+3.5*idle_weight+overrun)
+                // Independent fresh mixture parcels give relative scatter
+                // proportional to the inverse square root of trapped mass.
+                let reference=motor.swept*motor.inlet.rho/n.to_f64()
+                let fresh=motor.chambers[i].fresh
+                let scatter=e.combustion.cycle_variation*std.f64.sqrt(reference/std.num.max(fresh,reference/e.compression_ratio))
                 // Separate idle and load-dependent acoustic enrichment
                 // from the portion doing useful expansion work.
                 // Boost already increases trapped air in the valve solve.
@@ -166,7 +176,6 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
                 trapped*=1.0+motor.unit.ecu.extra+0.038*cold
                 scatter*=1.0+0.7*cold
                 if !allow_firing(mut motor.cycle,i,r.firing) || (motor.unit.ecu.fault && i==0) {trapped=0.0}
-                trap_charge(mut motor.cycle,i,trapped,scatter,mut motor.rng[i])
                 motor.chambers[i].reference=charge
                 motor.chambers[i].air=0.0
                 motor.chambers[i].firing=0.0
@@ -176,6 +185,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
                 // Fuel and available oxidizer depend on the retained fresh
                 // mass. Dilution also lengthens the flame travel time.
                 let dilution=motor.chambers[i].residual
+                trap_charge(mut motor.cycle,i,trapped,scatter,dilution,mut motor.rng[i])
                 let rpm_scale=std.f64.pow(std.num.max(0.1,r.rpm/3000.0),e.combustion.burn_rpm_exponent)
                 motor.cycle.duration[i]=clamp(motor.cycle.duration[i]*rpm_scale/
                     std.num.max(0.5,1.0-dilution),0.6,1.65)

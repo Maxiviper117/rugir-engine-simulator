@@ -19,6 +19,11 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
     let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo","s1000r","s1000rr","s1e2"]
     let config=std.sys.Fs.read_text("examples/live/collectors.json") ?? "[]"
     let headers=std.json.decode<Vec<HeaderSpec>>(config) ?? []
+    let routes=std.sys.Fs.read_text("examples/live/exhaust.json") ?? "[]"
+    let layouts=std.json.decode<Vec<ExhaustLayout>>(routes) ?? {
+        std.sys.Stdio.eprintln("Ignoring malformed examples/live/exhaust.json")
+        []
+    }
     let angles=std.sys.Fs.read_text("examples/live/merge-geometry.json") ?? "[]"
     let geometry=std.json.decode<Vec<MergeGeometry>>(angles) ?? {
         std.sys.Stdio.eprintln("Ignoring malformed examples/live/merge-geometry.json")
@@ -62,9 +67,31 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
             else if name=="p60" {.Gtr} else if name=="mt10" {.Mt10}
             else if name=="s1e2" {.S1e2} else if name=="s1000rr" {.S1000rr} else if name=="s1000r" {.S1000r} else if name=="gallardo" {.Gallardo} else {.Standard}
+        let key=if custom {"custom:${e.name}"} else {name}
+        let route=ExhaustLayout {engine:"",catalyst:true,silencer:true,bypass:true,wall_mm:1.5}
+        for j in 0..layouts.len() {
+            if layouts[j].engine!=key {continue}
+            if !bounded(layouts[j].wall_mm,0.4,5.0) || (!layouts[j].silencer && layouts[j].bypass) {
+                std.sys.Stdio.eprintln("Ignoring invalid exhaust layout for $key")
+                break
+            }
+            route=layouts[j].clone()
+            break
+        }
+        // Build all acoustic, thermal and bulk-flow cells with the same bore.
+        if !route.silencer {
+            for b in 0..e.exhaust_banks.len() {
+                e.exhaust_banks[b].chamber_id=e.exhaust_banks[b].diameter_m
+            }
+        }
         let motor=if custom {start_live(e,vehicle)} else {tuned_live(e,vehicle,voice_for(name))}
         if custom {motor.stage.ear.engine=1.1}
-        let key=if custom {"custom:${e.name}"} else {name}
+        motor.pipes.catalyst_enabled=route.catalyst
+        for b in 0..motor.banks.len() {
+            motor.banks[b].silencer=route.silencer
+            motor.banks[b].valved=route.bypass
+            motor.banks[b].wall_mm=route.wall_mm
+        }
         for j in 0..profiles.len() {
             if profiles[j].engine!=key {continue}
             if !apply_radiation(mut motor,e,profiles[j]) {
@@ -87,6 +114,21 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
     }
     .Some(Selector {gearbox:manual_shifts(),engines:move engines,motors:move motors,slots:move slots,
         active:initial,previous:initial,fade:FADE_FRAMES,tail:Vec.filled(LIVE_FRAMES*2,0.0)})
+}
+
+test "straight exhaust profile changes both live banks and keeps library engines independent" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/v12.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let a=s.active
+        assert !s.motors[a].pipes.catalyst_enabled && s.motors[a].banks.len()==2
+        for i in 0..2 {
+            let b=s.engines[a].exhaust_banks[i]
+            assert !s.motors[a].banks[i].silencer && !s.motors[a].banks[i].valved
+            assert b.chamber_id==b.diameter_m
+        }
+        assert s.motors[0].pipes.catalyst_enabled && s.motors[0].banks[0].silencer
+    }
 }
 
 fn switch_to(mut s:Selector, next:u64) {

@@ -239,7 +239,7 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
         else if matching {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
     let response=if d.quick==.Down {0.003} else if matching && request<r.plate {0.0025}
         else if request<r.plate {p.ecu.map.hang} else {0.00055}
-    r.plate+=(request-r.plate)*response
+    r.plate+=(request-r.plate)*live_alpha(response)
     let speed=r.rpm*PI/30.0
     let loss=e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*speed
     let x=r.rpm/e.redline_rpm-0.72
@@ -295,7 +295,7 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
         drive=std.num.min(drive,drag+grip/(k*EFFICIENCY))
     }
     let inertia=e.crankshaft.inertia_kg_m2
-    p.brake+=0.00065*(drive-drag-p.brake)
+    p.brake+=live_alpha(0.00065)*(drive-drag-p.brake)
     let resistance=0.0
     let capacity=if d.vehicle==.S1e2 {3.2*torque} else {torque}
     if d.gear==0 {resistance=absorber(mut p.dyno,r.rpm,std.num.max(1.0,capacity-loss));drag+=resistance}
@@ -345,7 +345,7 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
     // Positive shaft torque delivered to the wheels, relative to the
     // available full-throttle torque. Filter out clutch engagement spikes.
     let load=clamp((clutch+resistance)/std.num.max(1.0,capacity-loss),0.0,r.plate)
-    d.load+=0.0008*(load-d.load)
+    d.load+=live_alpha(0.0008)*(load-d.load)
 }
 
 test "every live preset can hold redline, recover and leave the limiter on lift" {
