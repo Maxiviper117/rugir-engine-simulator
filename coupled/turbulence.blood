@@ -39,12 +39,17 @@ fn evolve_k(k:f64,target:f64,length:f64) -> f64 {
     available/(den*den)
 }
 
-fn fluctuation(mut e:Eddy,u:f64,d:f64,rho:f64,temp:f64) -> f64 {
+fn fluctuation(mut e:Eddy,u:f64,d:f64,rho:f64,temp:f64,patch:f64) -> f64 {
     e.energy=evolve_k(e.energy,equilibrium_k(u,d,rho,temp),0.07*d)
-    eddy_sample(mut e,std.f64.abs(u),d,e.energy)
+    if patch>0.0 && (d<=0.0 || u==0.0) {return 0.0}
+    eddy_bands(mut e,std.f64.abs(u),d,e.energy,patch)
 }
 
 fn eddy_sample(mut e:Eddy,speed:f64,d:f64,energy:f64) -> f64 {
+    eddy_bands(mut e,speed,d,energy,0.0)
+}
+
+fn eddy_bands(mut e:Eddy,speed:f64,d:f64,energy:f64,patch:f64) -> f64 {
     e.rms=std.f64.sqrt(2.0*energy/3.0)
     if e.rms==0.0 {return 0.0}
     e.hz=clamp(0.2*std.num.max(speed,e.rms)/d,1.0,LIVE_RATE/12.0)
@@ -53,6 +58,11 @@ fn eddy_sample(mut e:Eddy,speed:f64,d:f64,energy:f64) -> f64 {
     let large=band_sample(mut e.large,e.hz)
     let medium=band_sample(mut e.medium,4.0*e.hz)
     let fine=band_sample(mut e.fine,16.0*e.hz)
+    // A nonzero patch is the coherent diameter divided by aperture
+    // diameter. RMS falls as 1/sqrt(N) independently for each scale.
+    if patch>0.0 {
+        return patch*e.rms*(large+0.629960525*medium/4.0+0.396850263*fine/16.0)/std.f64.sqrt(1.554340394)
+    }
     e.rms*(large+0.629960525*medium+0.396850263*fine)/std.f64.sqrt(1.554340394)
 }
 
@@ -74,20 +84,20 @@ test "eddy velocity scales with flow and decays through transition" {
     let b=eddy(103)
     let energy=0.0
     for i in 0..24000 {
-        let v=fluctuation(mut a,60.0,0.04,1.2,300.0)
-        assert v==fluctuation(mut b,60.0,0.04,1.2,300.0)
+        let v=fluctuation(mut a,60.0,0.04,1.2,300.0,0.0)
+        assert v==fluctuation(mut b,60.0,0.04,1.2,300.0,0.0)
         energy+=v*v
     }
     assert bounded(std.f64.sqrt(energy/24000.0)/a.rms,0.90,1.10)
     assert a.hz==300.0
-    let _wide=fluctuation(mut a,60.0,0.08,1.2,300.0)
+    let _wide=fluctuation(mut a,60.0,0.08,1.2,300.0,0.0)
     assert a.hz==150.0
     let initial=a.energy
     for i in 0..1000 {
         let before=a.energy
-        let _v=fluctuation(mut a,0.0,0.04,1.2,300.0)
+        let _v=fluctuation(mut a,0.0,0.04,1.2,300.0,0.0)
         assert a.energy<before && a.energy>0.0
     }
     let still=eddy(11)
-    assert a.energy<initial && fluctuation(mut still,0.1,0.04,1.2,300.0)==0.0
+    assert a.energy<initial && fluctuation(mut still,0.1,0.04,1.2,300.0,0.0)==0.0
 }

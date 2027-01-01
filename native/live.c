@@ -128,7 +128,7 @@ static bool write_legacy(const float *pcm) {
 // The UI thread can block in a window drag without stopping playback.
 // Only scalar snapshots cross threads after initialization.
 static HWND panel;
-static volatile LONG keys, rpm, throttle, limiting, volume = 35;
+static volatile LONG keys, rpm, throttle, limiting, volume = 100;
 static volatile LONG pending, gear, kmh, load, drive_state;
 static struct { wchar_t name[129]; int redline, slot; } engines[MAX_ENGINES];
 static int engine_count;
@@ -708,6 +708,14 @@ fail:
     return 1;
 }
 
+int32_t rugir_live_band(void) {
+#ifdef RUGIR_BLOOD_UI
+    return read_state(&spec.band);
+#else
+    return 0;
+#endif
+}
+
 int32_t rugir_live_input(void) {
 #ifdef RUGIR_BLOOD_UI
     if (read_state(&dash_stop)) return -1;
@@ -722,10 +730,11 @@ int32_t rugir_live_input(void) {
         +100000000*(engine/10)+100*(engine%10)+10*InterlockedExchange(&pending,0)+held;
 }
 
-int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,
+int32_t rugir_live_write(const double *pcm, size_t count, const double *monitor, size_t monitor_count,
+                         const double *stems, size_t stem_count,
                          double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
-    if (count!=SAMPLES || stem_count!=SAMPLES*FADERS || active>=(uint64_t)engine_count) return 1;
+    if (count!=SAMPLES || monitor_count!=count || stem_count!=SAMPLES*FADERS || active>=(uint64_t)engine_count) return 1;
 #ifdef RUGIR_BLOOD_UI
     spec_capture(pcm);
 #endif
@@ -735,8 +744,8 @@ int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, s
     float output[SAMPLES];
     for (size_t i=0; i<count; i+=2) {
         gain += 0.004*(target-gain);
-        output[i]=(float)(pcm[i]*gain);
-        output[i+1]=(float)(pcm[i+1]*gain);
+        output[i]=(float)(monitor[i]*gain);
+        output[i+1]=(float)(monitor[i+1]*gain);
     }
     if (!(client ? write_shared(output) : write_legacy(output))) return 1;
     InterlockedExchange(&rpm,(LONG)(speed+0.5));
@@ -763,11 +772,13 @@ int32_t rugir_live_fader(uint64_t index) { (void)index; return 100; }
 void rugir_live_meter(const double *levels,size_t count) { (void)levels; (void)count; }
 int32_t rugir_live_fly(int32_t index) { (void)index; return 0; }
 int32_t rugir_live_panel(const double *v,size_t n) { (void)v; (void)n; return 0; }
+int32_t rugir_live_band(void) { return 0; }
 int32_t rugir_live_input(void) { return -1; }
-int32_t rugir_live_write(const double *pcm, size_t count, const double *stems, size_t stem_count,
+int32_t rugir_live_write(const double *pcm, size_t count, const double *monitor, size_t monitor_count,
+                         const double *stems, size_t stem_count,
                          double speed, double plate, bool cut,
                          uint64_t selected, double velocity, double demand, int32_t status, uint64_t active) {
-    (void)stems; (void)stem_count;
+    (void)monitor; (void)monitor_count; (void)stems; (void)stem_count;
     (void)selected; (void)velocity; (void)demand; (void)status; (void)active;
     (void)pcm; (void)count; (void)speed; (void)plate; (void)cut;
     return 1;

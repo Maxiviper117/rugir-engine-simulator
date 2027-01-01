@@ -6,12 +6,12 @@ struct HeaderSpec {
 }
 
 struct Collectors {
-    active:bool, first:u64, group:Vec<u64>, bank:Vec<u64>, adm:Vec<f64>, sum:Vec<f64>,
-    catalyst:Vec<f64>, loss:Vec<f64>, reflected:Vec<f64>, absorption:Vec<f64>
+    mach:Vec<f64>, link:bool, storage:Vec<f64>, history:Vec<f64>, active:bool, first:u64, group:Vec<u64>, bank:Vec<u64>, adm:Vec<f64>, sum:Vec<f64>,
+    catalyst:Vec<f64>, loss:Vec<f64>, disturbance:Vec<f64>
 }
 
 fn direct_headers() -> Collectors {
-    Collectors {active:false,first:0,group:[],bank:[],adm:[],sum:[],catalyst:[],loss:[],reflected:[],absorption:[]}
+    Collectors {mach:[],link:false,storage:[],history:[],active:false,first:0,group:[],bank:[],adm:[],sum:[],catalyst:[],loss:[],disturbance:[]}
 }
 
 // Secondary groups follow the cylinder array, including uneven firing
@@ -41,6 +41,9 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
         a.header.adm.push(t.admittance)
         a.header.sum.push(0.0)
         a.bank_adm[j]+=t.admittance
+        a.waves.push(quiet_wave())
+        a.waves.push(quiet_wave())
+        a.mean_flow.push(0.0)
         a.tubes.push(t)
         a.in_f.push(0.0)
         a.in_b.push(0.0)
@@ -57,15 +60,14 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
 
 fn setup_pipes(e:Engine) -> Acoustics {
     let a=create_acoustics(e,LIVE_RATE)
+    a.waves=Vec.filled(2*a.tubes.len(),quiet_wave())
     a.header.active=true
-    for i in 0..e.cylinders.len() {
-        let c=e.cylinders[i]
-        let b=e.exhaust_banks[c.bank]
-        a.header.reflected.push(0.0)
-        a.header.absorption.push(lowpass_coeff(0.35*b.muffler_cutoff_hz,LIVE_RATE))
-    }
+    a.header.disturbance=Vec.filled(e.cylinders.len(),0.0)
     for j in 0..e.exhaust_banks.len() {
         let b=e.exhaust_banks[j]
+        a.header.mach.push(0.0)
+        a.header.storage.push(0.0)
+        a.header.history.push(0.0)
         a.header.catalyst.push(0.0)
         a.header.loss.push(lowpass_coeff(0.66*b.muffler_cutoff_hz,LIVE_RATE))
     }
@@ -87,5 +89,88 @@ fn install_headers(mut motor:LiveEngine,e:Engine,name:str,headers:Vec<HeaderSpec
                 }
             }
         }
+    }
+}
+
+// Rebuild the junction weights whenever gas temperatures change.
+fn hot_junctions(e:Engine,mut a:Acoustics) {
+    let n=e.cylinders.len()
+    let m=e.exhaust_banks.len()
+    for i in 0..m {
+        let t=a.tubes[n+i]
+        a.bank_adm[i]=t.admittance
+        // Trapezoidal companion admittance 2*C/dt, C=V/(rho*c^2).
+        a.header.storage[i]=2.0*LIVE_RATE*0.001*e.exhaust_banks[i].collector_volume_l*t.admittance/(t.speed*t.cross)
+    }
+    for g in 0..a.header.bank.len() {
+        let y=a.tubes[a.header.first+g].admittance
+        a.header.adm[g]=y
+        a.bank_adm[a.header.bank[g]]+=y
+    }
+    for i in 0..n {
+        let y=a.tubes[n+3*m+3*i+2].admittance
+        if a.header.bank.len()==0 {a.bank_adm[e.cylinders[i].bank]+=y}
+        else {a.header.adm[a.header.group[i]]+=y}
+    }
+}
+
+fn scatter_banks(mut a:Acoustics) {
+    for i in 0..a.bank_sum.len() {
+        let y=a.header.storage[i]
+        a.bank_sum[i]=(2.0*a.bank_sum[i]+y*a.header.history[i])/(a.bank_adm[i]+y)
+    }
+    if a.header.link && a.bank_sum.len()==2 {
+        // A resistive balance tube with the two bank impedances in series.
+        let l=a.bank_adm[0]+a.header.storage[0]
+        let r=a.bank_adm[1]+a.header.storage[1]
+        let flow=(a.bank_sum[0]-a.bank_sum[1])/(1.0/l+1.0/r+1.0/a.bank_adm[0]+1.0/a.bank_adm[1])
+        a.bank_sum[0]-=flow/l
+        a.bank_sum[1]+=flow/r
+    }
+    for i in 0..a.bank_sum.len() {a.header.history[i]=2.0*a.bank_sum[i]-a.header.history[i]}
+}
+
+test "collector compliance releases stored energy without gain" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let a=setup_pipes(e)
+        hot_junctions(e,mut a)
+        let energy=0.0
+        let y=a.bank_adm[0]
+        for i in 0..4096 {
+            let x=if i==0 {1.0} else {0.0}
+            a.bank_sum[0]=x*y
+            scatter_banks(mut a)
+            let reflected=a.bank_sum[0]-x
+            energy+=reflected*reflected
+        }
+        assert std.f64.abs(energy-1.0)<1e-9
+    }
+}
+
+// Carry the slowly varying mass flux separately from the two pressure
+// waves. Summing increments keeps parallel groups and banks consistent.
+fn update_flow(mut a:Acoustics,i:u64,bank:u64,n:u64,flux:f64) {
+    let change=(flux-a.mean_flow[i])/(0.05*LIVE_RATE)
+    let m=a.bank_sum.len()
+    a.mean_flow[i]+=change
+    let k=n+3*m+3*i
+    for j in k..(k+3) {a.mean_flow[j]+=change}
+    if a.header.bank.len()>0 {a.mean_flow[a.header.first+a.header.group[i]]+=change}
+    a.mean_flow[n+bank]+=change
+    a.mean_flow[n+m+2*bank]+=change
+    a.mean_flow[n+m+2*bank+1]+=change
+}
+
+test "mean mass follows every primary and collector independently" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let a=setup_pipes(e)
+        let n=e.cylinders.len()
+        for j in 0..24000 {update_flow(mut a,0,e.cylinders[0].bank,n,0.03)}
+        let b=e.cylinders[0].bank
+        assert bounded(a.mean_flow[0],0.02999,0.03)
+        assert a.mean_flow[n+b]==a.mean_flow[0] && a.mean_flow[n+1-b]==0.0
+        assert a.mean_flow[n+2+2*b+1]==a.mean_flow[0]
     }
 }

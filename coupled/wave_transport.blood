@@ -1,0 +1,73 @@
+namespace rugir.coupled
+
+@derive(Copy)
+struct WaveState {mean:f64,slow:f64,fast:f64}
+fn quiet_wave() -> WaveState {WaveState {mean:0.0,slow:0.0,fast:0.0}}
+
+// Local gas properties are frozen over one live block. Kirchhoff wide
+// tube attenuation at 500 Hz, with two relaxation bands for sqrt(f).
+fn hot_tube(mut t:Tube,temp:f64,p:f64) {
+    let rho=p/(rg(1.0)*temp)
+    let gamma=t.speed*t.speed/(rg(1.0)*temp)
+    let time=(t.delay.to_f64()+t.fraction)/LIVE_RATE
+    t.admittance=t.cross/(rho*t.speed)
+    t.beta=(gamma+1.0)/(2.0*gamma*p)
+    t.loss=time*std.f64.sqrt(PI*500.0*viscosity(temp)*PI/(rho*t.cross))*(1.0+(gamma-1.0)/std.f64.sqrt(0.71))
+}
+
+fn interpolate_wave(a:f64,b:f64,c:f64,d:f64,x:f64) -> f64 {
+    let w=x*(1.0-x)/6.0
+    b+x*(c-b)+w*((2.0-x)*(2.0*b-a-c)+(1.0+x)*(2.0*c-b-d))
+}
+
+// Upstream and downstream each have their own retarded clock, nonlinear
+// flux and wall memory. No tap ever reads the slot being written.
+fn propagate_wave(buf:Vec<f64>,at:u64,i:u64,t:Tube,u:f64,mut w:WaveState) -> f64 {
+    let scale=t.speed/(t.speed+u)
+    let delay=std.num.max(1.0,(t.delay.to_f64()+t.fraction)*scale)
+    let m=std.f64.floor(delay).to_u64()
+    let f=delay-m.to_f64()
+    let k=at+SLOTS-m
+    let base=i*SLOTS
+    let b=buf[base+k%SLOTS]
+    let c=buf[base+(k-1)%SLOTS]
+    let x=b+f*(c-b)
+    if m>=3 {
+        let a=buf[base+(k+1)%SLOTS]
+        let d=buf[base+(k-2)%SLOTS]
+        let now=interpolate_wave(a,b,c,d,f)
+        let past=interpolate_wave(b,c,d,buf[base+(k-3)%SLOTS],f)
+        let next=interpolate_wave(buf[base+(k+2)%SLOTS],a,b,c,f)
+        x=w.mean+steepen(past-w.mean,now-w.mean,next-w.mean,t.beta*delay*scale)
+    }
+    // Separate the slowly varying through-flow from acoustic steepening.
+    w.mean+=(x-w.mean)/(0.05*LIVE_RATE)
+    w.slow+=0.06335398*(x-w.slow)
+    w.fast+=0.48029736*(x-w.fast)
+    let loss=t.loss*scale
+    t.gain*(x+loss*(2.0*w.slow+6.0*w.fast))/(1.0+8.0*loss)
+}
+
+test "fractional retarded transport converges toward the analytical travelling wave" {
+    let prev=1.0
+    for j in 0..3 {
+        let fs=LIVE_RATE*(1<<j).to_f64()
+        let t=tube(0.12345,0.04,800.0,0.0,fs,101325.0)
+        let buf:Vec<f64>=Vec.filled(SLOTS,0.0)
+        let w=quiet_wave()
+        let error=0.0
+        let omega=2.0*PI*6000.0
+        for i in 0..2048 {
+            let time=i.to_f64()/fs
+            buf[i]=std.f64.sin(time*omega)
+            let actual=propagate_wave(buf,i,0,t,36.0,mut w)
+            if i>=512 {
+                let exact=std.f64.sin((time-0.12345/(t.speed+36.0))*omega)
+                error+=(exact-actual)*(exact-actual)
+            }
+        }
+        error=std.f64.sqrt(error/1536.0)
+        assert error<prev && error<0.015
+        prev=error
+    }
+}

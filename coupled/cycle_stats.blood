@@ -2,12 +2,12 @@ namespace rugir.coupled
 
 // Crank-synchronous source diagnostics. No feedback to the audio path.
 struct CycleStats {
-    probes:Vec<Probe>, trace:Vec<f64>, frames:u64, started:bool, cycles:u64, work:f64, mean:f64, m2:f64,
+    real:Vec<f64>,imag:Vec<f64>,window:Vec<f64>,detector:Vec<f64>, probes:Vec<Probe>, trace:Vec<f64>, frames:u64, started:bool, cycles:u64, work:f64, mean:f64, m2:f64,
     low:f64, counts:Vec<u64>, power:Vec<f64>
 }
 
 fn empty_stats() -> CycleStats {
-    CycleStats {probes:[],trace:[],frames:0,started:false,cycles:0,work:0.0,mean:0.0,m2:0.0,low:0.0,
+    CycleStats {real:[],imag:[],window:[],detector:[],probes:[],trace:[],frames:0,started:false,cycles:0,work:0.0,mean:0.0,m2:0.0,low:0.0,
         counts:Vec.filled(144,0),power:Vec.filled(144,0.0)}
 }
 

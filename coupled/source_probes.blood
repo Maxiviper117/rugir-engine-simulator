@@ -3,10 +3,11 @@ namespace rugir.coupled
 // Enabled only by the CLI pass. Keep each source's native units and
 // channel index. Never sum pressure samples across banks for metering.
 @derive(std.Json)
-struct Probe {name:str,index:u64,samples:u64,mean:f64,rms:f64,peak_abs:f64}
+struct Probe {name:str,index:u64,samples:u64,mean:f64,rms:f64,peak_abs:f64,
+    band_rms:f64, re:Vec<f64>, im:Vec<f64>}
 
 fn meter_probe(mut probes:Vec<Probe>,name:str,index:u64) {
-    probes.push(Probe {name:name.clone(),index:index,samples:0,mean:0.0,rms:0.0,peak_abs:0.0})
+    probes.push(Probe {name:name.clone(),index:index,samples:0,mean:0.0,rms:0.0,peak_abs:0.0,band_rms:0.0,re:Vec.filled(4,0.0),im:Vec.filled(4,0.0)})
 }
 
 fn source_probes(n:u64,banks:u64) -> Vec<Probe> {
@@ -30,6 +31,27 @@ fn source_probes(n:u64,banks:u64) -> Vec<Probe> {
         meter_probe(mut p,"outlet_signal",i)
         meter_probe(mut p,"vortex_edge_pa",i)
     }
+    for i in 0..banks {
+        meter_probe(mut p,"junction_pa",i)
+        meter_probe(mut p,"chamber_forward_pa",i)
+        meter_probe(mut p,"incident_pa",i)
+        meter_probe(mut p,"reflected_pa",i)
+        meter_probe(mut p,"net_wave_w",i)
+        meter_probe(mut p,"radiated_pa",i)
+        meter_probe(mut p,"pipe_signal",i)
+    }
+    for i in 0..n {meter_probe(mut p,"outgoing_pa",i)}
+    for i in 0..banks {
+        meter_probe(mut p,"collector_wave_w",i)
+        meter_probe(mut p,"chamber_wave_w",i)
+        meter_probe(mut p,"mouth_pa",i)
+        meter_probe(mut p,"radiated_w",i)
+    }
+    meter_probe(mut p,"receiver_left",0)
+    meter_probe(mut p,"receiver_right",1)
+    for name in ["dry_exhaust","dry_intake","dry_block","dry_gears","dry_axle","dry_road"] {
+        meter_probe(mut p,name,0)
+    }
     move p
 }
 
@@ -45,7 +67,70 @@ fn probe_report(probes:Vec<Probe>) -> Vec<Probe> {
     for i in 0..out.len() {
         let count=std.num.max(1.0,out[i].samples.to_f64())
         out[i].mean/=count
+        // One-sided Hann power, bins centred in 64-128 Hz.
+        let windows=std.num.max(1.0,(out[i].samples/BAND_SIZE).to_f64())
+        out[i].band_rms=std.f64.sqrt(16.0*out[i].band_rms/(3.0*windows))/BAND_SIZE.to_f64()
+        for j in 0..4 {out[i].re[j]*=2.0/count; out[i].im[j]*=2.0/count}
         out[i].rms=std.f64.sqrt(out[i].rms/count)
     }
     move out
+}
+
+// CLI-only synchronous detectors. One cycle order and three firing orders.
+// State per probe: latest sample and a non-overlapping FFT window.
+fn analyse_probes(mut s:CycleStats,angle:f64,n:u64) {
+    let phase=angle*PI/360.0
+    for j in 0..4 {
+        let a=if j==0 {phase} else {phase*(n*j).to_f64()}
+        let c=std.f64.cos(a)
+        let b= -std.f64.sin(a)
+        for i in 0..s.probes.len() {
+            let x=s.detector[(BAND_SIZE+1)*i]
+            s.probes[i].re[j]+=x*c
+            s.probes[i].im[j]+=x*b
+        }
+    }
+}
+
+fn detect(mut s:CycleStats,i:u64,x:f64) {
+    sample_probe(mut s.probes[i],x)
+    let base=(BAND_SIZE+1)*i
+    let j=(s.probes[i].samples-1)%BAND_SIZE
+    s.detector[base]=x
+    s.detector[base+1+j]=x*s.window[j]
+    if j+1==BAND_SIZE {
+        for k in 0..BAND_SIZE {
+            s.real[k]=s.detector[base+1+k]
+            s.imag[k]=0.0
+        }
+        angular_fft(mut s.real,mut s.imag)
+        for k in 11..22 {
+            s.probes[i].band_rms+=s.real[k]*s.real[k]+s.imag[k]*s.imag[k]
+        }
+    }
+}
+
+const BAND_SIZE:u64=8192
+
+fn prepare_probes(mut s:CycleStats) {
+    s.real=Vec.filled(BAND_SIZE,0.0)
+    s.imag=Vec.filled(BAND_SIZE,0.0)
+    for j in 0..BAND_SIZE {s.window.push(0.5-0.5*std.f64.cos(2.0*PI*j.to_f64()/BAND_SIZE.to_f64()))}
+    s.detector=Vec.filled((BAND_SIZE+1)*s.probes.len(),0.0)
+}
+
+test "CLI probes resolve cycle order, firing phase and band power" {
+    let s=empty_stats()
+    meter_probe(mut s.probes,"test",0)
+    prepare_probes(mut s)
+    for i in 0..BAND_SIZE {
+        let a=2.0*PI*16.0*i.to_f64()/BAND_SIZE.to_f64()
+        detect(mut s,0,0.5*std.f64.cos(a)+0.3*std.f64.sin(4.0*a))
+        analyse_probes(mut s,a*360.0/PI,4)
+    }
+    let p=probe_report(s.probes)
+    assert bounded(p[0].band_rms,0.3535,0.3536)
+    assert bounded(p[0].re[0],0.49999,0.50001)
+    assert bounded(p[0].im[1],-0.30001,-0.29999)
+    assert std.f64.abs(p[0].re[2])<1e-10
 }

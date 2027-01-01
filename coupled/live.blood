@@ -12,7 +12,8 @@ pub shareable extern service LiveHost {
     fn fly(index:i32) -> i32 = "rugir_live_fly"
     fn input() -> i32 = "rugir_live_input"
     fn oval(x:f64,y:f64,lap:u64) = "rugir_live_oval"
-    fn write(pcm:[f64],stems:[f64],rpm:f64,plate:f64,cut:bool,gear:u64,kmh:f64,load:f64,status:i32,active:u64) -> i32 = "rugir_live_write"
+    fn band() -> i32 = "rugir_live_band"
+    fn write(pcm:[f64],monitor:[f64],stems:[f64],rpm:f64,plate:f64,cut:bool,gear:u64,kmh:f64,load:f64,status:i32,active:u64) -> i32 = "rugir_live_write"
     fn close() = "rugir_live_close"
 }
 
@@ -32,9 +33,9 @@ fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,firing:1.0,angle:0.0} }
 struct LiveEngine {
     stats:CycleStats, panel:Instruments, parts:Hardware, cams:Breathing, unit:PowerUnit, stage:Stage, master:Master, cycle:LiveCycle, cabin:Cabin, line:Driveline, whine:GearWhine, road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
     swept:f64, rng:Vec<u64>,
-    chambers:Vec<Chamber>, primaries:Vec<AxialCell>, jets:Vec<Eddy>, travel:Vec<Tube>, banks:Vec<LiveBank>, crossover:bool, balance:f64, manifold:f64,
+    chambers:Vec<Chamber>, primaries:Vec<AxialCell>, jets:Vec<Eddy>, travel:Vec<Tube>, banks:Vec<LiveBank>, crossover:bool, manifold:f64,
     modes:Vec<HeaderResonance>, forces:Vec<f64>, times:Vec<f64>, budgets:Vec<f64>, weights:Vec<f64>,
-    intake:f64, dc:f64, inlet:Induction
+    dc:f64, inlet:Induction
 }
 
 fn start_live(e:Engine,vehicle:Vehicle) -> LiveEngine {
@@ -68,17 +69,18 @@ fn tuned_live(e:Engine,vehicle:Vehicle,v:Voice) -> LiveEngine {
     let stage=open_air(e.exhaust_banks.len())
     stage.field.bike=motorcycle(vehicle)
     for i in 0..stage.field.banks {
+        stage.field.radius[i]=0.5*e.exhaust_banks[i].outlet_diameter_m
         stage.field.lateral[i]=0.58*e.exhaust_banks[i].pan
     }
     stage.ear.engine=source_position(vehicle,n)
     let cycle=reference_cycle(e)
     let unit=power_unit(e,cycle,vehicle)
     let inlet=airbox(e,v)
-    LiveEngine {stats:empty_stats(),panel:instruments(),parts:hardware(e),cams:breathing(e,vehicle),unit:move unit,stage:move stage,master:clean_master(),cycle:move cycle,cabin:new_cabin(v),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),jets:move jets,primaries:move primaries,chambers:move chambers,travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:shaft,pipes:setup_pipes(e),
+    LiveEngine {stats:empty_stats(),panel:instruments(),parts:hardware(e),cams:breathing(e,vehicle),unit:move unit,stage:move stage,master:clean_master(),cycle:move cycle,cabin:new_cabin(v),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),jets:move jets,primaries:move primaries,chambers:move chambers,travel:move travel,banks:move banks,crossover:false,manifold:0.0,shaft:shaft,pipes:setup_pipes(e),
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),
-        swept:swept,rng:move rng,intake:0.0,dc:0.0,
+        swept:swept,rng:move rng,dc:0.0,
         inlet:move inlet}
 }
 
@@ -120,13 +122,14 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         // attack, and residual charge decays over several firings on lift.
         let intake=e.intake
         if motor.unit.start.state==.Crank {
-            // Idle bypass sized for half ambient pressure at target idle.
+            // Size the starting bypass with the same choked nozzle as the plenum.
             let demand=motor.swept*idle_rpm(motor.road.vehicle)*0.5/120.0
-            let speed=std.f64.sqrt(0.9*rg(0.0)*intake.air_temp_k)
-            let fraction=demand/(speed*0.72*area(0.001*intake.throttle_diameter_mm))
+            let capacity=live_nozzle(intake.ambient_pa,rg(0.0)*intake.air_temp_k,
+                0.5*intake.ambient_pa,0.72*area(motor.inlet.neck))
+            let fraction=demand*motor.inlet.rho/capacity
             intake.idle_area_fraction=clamp(fraction,intake.idle_area_fraction,1.0)
         }
-        fill_intake(mut motor.inlet,r,intake,motor.swept)
+        fill_intake(mut motor.inlet,r,intake)
         let density=clamp((motor.inlet.pressure-0.2)/0.8,0.0,1.0)
         motor.manifold+=0.00055*(0.63*r.plate+0.37*density-motor.manifold)
         let attack=std.num.max(0.0,r.plate-motor.manifold)
@@ -135,6 +138,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         control_burn(mut motor.unit.ecu,r,motor.road,e,cut)
         let charge=0.22+0.78*motor.manifold+1.25*attack+0.22*load
         let power=shift_power(motor.road)*(1.0-cut)*charge
+        read_pipes(mut motor.pipes)
         let breath=0.0
         let exhaust_spring=0.0
         let idle_weight=clamp((1700.0-r.rpm)/750.0,0.0,1.0)
@@ -189,8 +193,13 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             let lift=port_lift(e.intake_valve,phase-180.0+motor.cams.advance)
             let ai=lift*area(0.001*e.intake_valve.diameter_mm)*e.intake_valve.count.to_f64()
             let local=local_port(mut motor.cams,i,lift,r.plate,motor.inlet.pressure)
-            let returning=motor.pipes.in_b[i]
-            let back=std.num.max(0.1*ambient,ambient+bank.backpressure_pa*load+2.0*returning)
+            let mean=motor.pipes.mean_flow[i]
+            let base=ambient+bank.backpressure_pa*load-port.speed*mean/port.cross
+            // Limit rarefaction once on the incident characteristic. Both
+            // the nozzle and outgoing wave must see the same bounded value.
+            let returning=std.num.max(0.5*(0.1*ambient-base),motor.pipes.in_b[i])
+            motor.pipes.in_b[i]=returning
+            let back=base+2.0*returning
             let start=180.0-e.combustion.spark_advance_deg
             let burn=0.0
             if phase<360.0 {
@@ -252,15 +261,11 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             let speed=motor.primaries[i*AXIAL].gas.speed
             let kinetic=motor.primaries[i*AXIAL].gas.k
             let jet=eddy_sample(mut motor.jets[i],speed,c.primary_diameter_m,kinetic)
-            // The same valve mass flux drives both propagation paths.
+            // Use the signed chamber flux at the acoustic boundary.
             // Afterfire releases heat downstream and adds no cylinder mass.
             let flare=motor.cycle.flash[i]*valve*std.f64.exp(-age/12.0)
-            drive_primary(mut motor,i,c.bank,spin*(mdot+flare)/0.12,valve)
-            if ai>0.0 {
-                local-=motor.chambers[i].inlet*snd(e.intake.air_temp_k,0.0)/(ambient*ai)
-            }
-            // Dynamic pressure fluctuations drive the acoustic line only.
-            // Convert Pa to equivalent acoustic mass flow using A/c.
+            drive_primary(mut motor,i,mdot-mean,valve)
+            update_flow(mut motor.pipes,i,c.bank,n,mdot)
             // Fluctuating axial force from the jet and wall friction.
             // Use the smooth-pipe Darcy factor and incoherent patches
             // one diameter long along the primary.
@@ -268,20 +273,20 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             let drag=0.3164/std.f64.sqrt(std.f64.sqrt(re))
             let wall=drag*std.f64.sqrt(c.primary_length_m/c.primary_diameter_m)*speed
             let stress=rho*(wall+shear*ae/port.cross)*jet
-            motor.sources[i].exhaust_flow+=stress*port.cross/port.speed
+            motor.pipes.header.disturbance[i]=stress+spin*flare*port.speed/port.cross
             if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {
                 let j=8*i
-                sample_probe(mut motor.stats.probes[j],motor.chambers[i].pressure)
-                sample_probe(mut motor.stats.probes[j+1],ae)
-                sample_probe(mut motor.stats.probes[j+2],mdot)
-                sample_probe(mut motor.stats.probes[j+3],motor.chambers[i].enthalpy_flux)
-                sample_probe(mut motor.stats.probes[j+4],port.speed*mdot/port.cross)
-                sample_probe(mut motor.stats.probes[j+5],stress)
-                sample_probe(mut motor.stats.probes[j+6],returning)
-                sample_probe(mut motor.stats.probes[j+7],motor.chambers[i].residual)
+                detect(mut motor.stats,j,motor.chambers[i].pressure)
+                detect(mut motor.stats,j+1,ae)
+                detect(mut motor.stats,j+2,mdot)
+                detect(mut motor.stats,j+3,motor.chambers[i].enthalpy_flux)
+                detect(mut motor.stats,j+4,port.speed*mdot/port.cross)
+                detect(mut motor.stats,j+5,stress)
+                detect(mut motor.stats,j+6,returning)
+                detect(mut motor.stats,j+7,motor.chambers[i].residual)
             }
-            local+=intake_eddy(mut motor.inlet.ports[i],e,lift,phase,r.rpm,motor.inlet.pressure)
-            breath+=spin*runner_pulse(mut motor.inlet,i,lift,local)
+            let q=intake_port(mut motor.inlet,i,motor.chambers[i].inlet,ai,e.intake_valve.count,local)
+            breath+=spin*runner_pulse(mut motor.inlet,i,lift,q)
         }
         motor.unit.start.compression=compression
         crank_work(mut motor.unit,work,delta)
@@ -289,9 +294,8 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         flex_crank(mut motor.cycle,torque,e.crankshaft.inertia_kg_m2)
         let cam=cam_drive(mut motor.parts,motor.inlet.spring+exhaust_spring,r.angle,delta)
         let stereo=live_exhaust(e,mut motor)
-        // Combine the direct port and delayed airbox arrivals.
-        motor.intake+=0.18*(breath-motor.intake)
-        motor.dc+=0.005*(motor.intake-motor.dc)
+        // Split out the slowly varying volume demand already used in filling.
+        motor.dc+=(breath-motor.dc)/(0.05*LIVE_RATE)
         // Combustion and valve contacts excite the same structural modes.
         let tick=timed_structure(e,mut motor.modes,motor.forces,mut motor.times,mut motor.budgets,
             r.angle-delta,delta,1.0/LIVE_RATE,motor.weights,
@@ -301,7 +305,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             +0.00035*compression+0.018*live_noise(mut motor.line.seed))}
         let structure=case_sound(mut motor.parts,motor.road,cold,impact,torque+motor.cycle.torsion.reaction)
         let mechanical=starter+spin*(0.00010*tick+cam+structure)*motor.inlet.voice.mechanical
-        let air=induction_sound(mut motor.inlet,motor.intake-motor.dc,r.plate,load)
+        let air=induction_sound(mut motor.inlet,breath-motor.dc)
         if motor.stage.field.running {
             let dry=air+0.5*(stereo.0+stereo.1)
             if motor.stats.trace.len()>0 {
@@ -319,6 +323,16 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         let mix=soundstage(mut motor.stage,mut motor.cabin,frame,motor.road,stereo,air,
             mechanical,box+line-motor.line.diff-motor.line.road,
             motor.line.diff,motor.line.road)
+        if motor.stats.probes.len()>0 && motor.stats.frames>48000 {
+            let start=motor.stats.probes.len()-6
+            detect(mut motor.stats,start-2,mix.0)
+            detect(mut motor.stats,start-1,mix.1)
+            for i in 0..6 {
+                let k=2*(frame*LIVE_STEMS+i)
+                detect(mut motor.stats,start+i,0.5*(motor.stage.stems[k]+motor.stage.stems[k+1]))
+            }
+            analyse_probes(mut motor.stats,r.angle,e.cylinders.len())
+        }
         let sample=master_out(mut motor.master,mix)
         if motor.panel.view && frame%4==0 {
             orders(mut motor.panel,r.angle,4.0*delta,0.5*(sample.0+sample.1))

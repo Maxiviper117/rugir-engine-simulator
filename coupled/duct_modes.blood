@@ -2,7 +2,9 @@ namespace rugir.coupled
 
 // Two extra rigid circular duct modes. Combine the first axial half
 // wavelength with each transverse eigenvalue (roots of J'_1 and J'_0).
-struct DuctMode {response:HeaderResonance, gain:f64}
+struct DuctMode {
+    response:HeaderResonance, gain:f64, delay:f64, cs:f64, sn:f64, history:Vec<f64>
+}
 
 fn duct_mode(root:f64,d:f64,length:f64,c:f64) -> DuctMode {
     let radial=2.0*root/d
@@ -12,24 +14,48 @@ fn duct_mode(root:f64,d:f64,length:f64,c:f64) -> DuctMode {
     // One crossing time for energy leakage at the axial group velocity.
     let q=wave*wave*length/axial
     let gain=clamp((0.45*LIVE_RATE-hz)/(0.05*LIVE_RATE),0.0,1.0)
-    DuctMode {response:header_resonance(std.num.min(hz,0.45*LIVE_RATE),q,1.0/q,1.0/LIVE_RATE),gain:gain}
+    let delay=length*wave/(c*axial)
+    // Envelope travels at c*kz/k. Correct the carrier phase to kz*L.
+    let phase=wave*c*delay-axial*length
+    let resolved=if delay*LIVE_RATE<SLOTS.to_f64()-2.0 {gain} else {0.0}
+    DuctMode {history:[],delay:delay*LIVE_RATE,cs:std.f64.cos(phase),sn:std.f64.sin(phase),response:header_resonance(std.num.min(hz,0.45*LIVE_RATE),q,1.0/q,1.0/LIVE_RATE),gain:resolved}
 }
 
 fn refresh_mode(mut m:DuctMode,root:f64,d:f64,length:f64,c:f64) {
     let n=duct_mode(root,d,length,c)
     n.response.x=m.response.x
     n.response.v=m.response.v*n.response.omega/m.response.omega
-    m=n
+    m.response=n.response
+    m.gain=n.gain
+    m.delay=n.delay
+    m.cs=n.cs
+    m.sn=n.sn
 }
 
-fn transverse(mut bank:LiveBank,b:Exhaust,incident:f64) -> f64 {
+fn chamber_mode(root:f64,b:Exhaust,c:f64) -> DuctMode {
+    let m=duct_mode(root,b.chamber_id,b.chamber_m,c)
+    m.history=Vec.filled(SLOTS,0.0)
+    move m
+}
+
+fn modal_arrival(mut m:DuctMode,x:f64,at:u64) -> f64 {
+    let v=header_step(mut m.response,x)
+    m.history[at]=m.gain*(v*m.cs-m.response.x*m.response.gain*m.sn)
+    if m.gain==0.0 {return 0.0}
+    let delay=std.f64.floor(m.delay)
+    let i=(at+SLOTS-delay.to_u64())%SLOTS
+    let f=m.delay-delay
+    m.history[i]*(1.0-f)+m.history[(i+SLOTS-1)%SLOTS]*f
+}
+
+fn transverse(mut bank:LiveBank,b:Exhaust,incident:f64,asymmetric:f64,at:u64) -> f64 {
     // A centered expansion excites the radial mode. The dipole needs
     // asymmetry from the shear layer and a second scattering event.
     let diameter=b.diameter_m/b.chamber_id
     let mismatch=1.0-diameter*diameter
-    let radial=header_step(mut bank.radial.response,incident)
-    let dipole=header_step(mut bank.dipole.response,bank.edge_pa)
-    mismatch*diameter*(bank.radial.gain*radial+bank.dipole.gain*dipole)
+    let radial=modal_arrival(mut bank.radial,incident,at)
+    let dipole=modal_arrival(mut bank.dipole,asymmetric,at)
+    mismatch*diameter*(radial+dipole)
 }
 
 test "transverse cut-on scales with diameter and temperature and rejects unresolved modes" {
@@ -40,4 +66,20 @@ test "transverse cut-on scales with diameter and temperature and rejects unresol
     assert bounded(hot.response.omega/m.response.omega,1.1999,1.2001)
     assert small.response.omega==2.0*m.response.omega
     assert duct_mode(3.83171,0.02,0.1,600.0).gain==0.0
+}
+
+test "transverse energy cannot reach the contraction before its modal travel time" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/s1000rr.json")?)?
+        let b=e.exhaust_banks[0]
+        let m=chamber_mode(1.84118,b,550.0)
+        assert m.delay>b.chamber_m*LIVE_RATE/550.0
+        let energy=0.0
+        for i in 0..SLOTS {
+            let x=modal_arrival(mut m,if i==0 {1.0} else {0.0},i)
+            if i+1<=m.delay.to_u64() {assert x==0.0}
+            energy+=x*x
+        }
+        assert energy>0.0 && energy<1.0
+    }
 }

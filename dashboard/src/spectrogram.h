@@ -4,9 +4,13 @@ enum { SPEC_BLOCKS=32, SPEC_FRAMES=4096, SPEC_COLS=500, SPEC_ROWS=504 };
 static struct {
     HWND hwnd;
     HFONT text, heading;
-    volatile LONG enabled, head, tail;
+    volatile LONG enabled, head, tail, band;
+    int anchor_y;
+    LONG previous_band;
+    bool tracking, dragged;
     double blocks[SPEC_BLOCKS][SAMPLES], history[2*SPEC_FRAMES];
     DWORD pixels[SPEC_ROWS][SPEC_COLS], palette[256];
+    DWORD preview[SPEC_ROWS][SPEC_COLS];
     bool paused;
     POINT cursor;
 } spec;
@@ -74,11 +78,38 @@ void rugir_dash_column(const double *power,size_t count) {
     InvalidateRect(spec.hwnd,NULL,FALSE);
 }
 
+static RECT spec_plot(HWND w) {
+    RECT r;
+    GetClientRect(w,&r);
+    return (RECT){78,82,r.right-28,r.bottom-66};
+}
+
+static int spec_frequency(RECT r,int y) {
+    if (y<=r.top) return 16384;
+    if (y>=r.bottom) return 32;
+    return (int)lround(32.0*exp2(9.0*(r.bottom-y)/(r.bottom-r.top)));
+}
+
+static int spec_position(int hz,int height) {
+    return (int)lround(height*log2(16384.0/hz)/9.0);
+}
+
+static void spec_drag(HWND w,int y) {
+    RECT plot=spec_plot(w);
+    if (!spec.dragged && abs(y-spec.anchor_y)<4) return;
+    spec.dragged=true;
+    int a=spec_frequency(plot,spec.anchor_y), b=spec_frequency(plot,y);
+    int lo=a<b?a:b, hi=a<b?b:a;
+    // One atomic word for both integer cutoffs, zero means full mix.
+    if (lo<hi) InterlockedExchange(&spec.band,(lo<<15)|hi);
+}
+
 static void spec_draw(HWND w,HDC target) {
     RECT r;
     GetClientRect(w,&r);
     int width=r.right, height=r.bottom;
-    int x=78,y=82,bw=width-x-28,bh=height-y-66;
+    RECT plot=spec_plot(w);
+    int x=plot.left,y=plot.top,bw=plot.right-x,bh=plot.bottom-y;
     if (bw<=0 || bh<=0) return;
     HDC dc=CreateCompatibleDC(target);
     HBITMAP bmp=CreateCompatibleBitmap(target,width,height);
@@ -87,7 +118,14 @@ static void spec_draw(HWND w,HDC target) {
     fill(dc,0,0,width,height,RGB(15,20,26));
     label(dc,24,16,spec.heading,orange,L"RUGIR");
     label(dc,119,21,spec.text,white,L"MASTER   /   SPECTROGRAM");
-    label(dc,24,49,spec.text,muted,L"48 kHz     /     4096 FFT     /     Hann     /     Stereo");
+    LONG band=read_state(&spec.band);
+    int lo=band>>15, hi=band&32767;
+    COLORREF mint=RGB(80,221,192);
+    wchar_t text[100];
+    if (band) {
+        swprintf(text,100,L"ISOLATED    %d \u2013 %d Hz",lo,hi);
+        label(dc,24,49,spec.text,mint,text);
+    } else label(dc,24,49,spec.text,muted,L"48 kHz   /   4096 FFT   /   Hann   /   Stereo");
     label(dc,width-108,19,spec.text,spec.paused ? orange : RGB(80,221,192),spec.paused ? L"PAUSED" : L"LIVE");
     for (int i=0;i<192;i++) {
         DWORD b=spec.palette[i*255/191];
@@ -97,8 +135,25 @@ static void spec_draw(HWND w,HDC target) {
     label(dc,width-77,48,spec.text,muted,L"0 dBFS");
     BITMAPINFO bi={0};
     bi.bmiHeader=(BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER),SPEC_COLS,-SPEC_ROWS,1,32,BI_RGB};
-    StretchDIBits(dc,x,y,bw,bh,0,0,SPEC_COLS,SPEC_ROWS,spec.pixels,&bi,DIB_RGB_COLORS,SRCCOPY);
-    wchar_t text[100];
+    const void *image=spec.pixels;
+    if (band) {
+        int top=spec_position(hi,SPEC_ROWS), bottom=spec_position(lo,SPEC_ROWS);
+        for (int row=0;row<SPEC_ROWS;row++) {
+            if (row>=top && row<bottom)
+                memcpy(spec.preview[row],spec.pixels[row],sizeof spec.pixels[row]);
+            else for (int col=0;col<SPEC_COLS;col++)
+                spec.preview[row][col]=((spec.pixels[row][col]&0xfcfcfc)>>2)+0x080c10;
+        }
+        image=spec.preview;
+    }
+    StretchDIBits(dc,x,y,bw,bh,0,0,SPEC_COLS,SPEC_ROWS,image,&bi,DIB_RGB_COLORS,SRCCOPY);
+    if (band) {
+        int top=y+spec_position(hi,bh), bottom=y+spec_position(lo,bh);
+        fill(dc,x,top,bw,1,mint);
+        fill(dc,x,bottom,bw,1,mint);
+        fill(dc,x,top,3,bottom-top,mint);
+        fill(dc,x+bw-3,top,3,bottom-top,mint);
+    }
     for (int i=0;i<=9;i++) {
         int py=y+bh-MulDiv(i,bh,9);
         swprintf(text,100,L"%d",32<<i);
@@ -112,13 +167,14 @@ static void spec_draw(HWND w,HDC target) {
         label(dc,x+MulDiv(i,bw,10),y+bh+8,spec.text,muted,i==10 ? L"0 s" : text);
     }
     SetTextAlign(dc,TA_LEFT);
-    label(dc,24,height-28,spec.text,muted,spec.paused ? L"Click to resume     /     Esc to close" : L"Click to freeze     /     Esc to close");
+    swprintf(text,100,L"Drag \u2195 to isolate    /    Click to %ls    /    Right-click to reset",spec.paused ? L"resume" : L"freeze");
+    label(dc,24,height-28,spec.text,muted,text);
     if (spec.cursor.x>=x && spec.cursor.x<x+bw && spec.cursor.y>=y && spec.cursor.y<y+bh) {
         double hz=32.0*exp2(9.0*(y+bh-spec.cursor.y)/bh);
         swprintf(text,100,L"%.0f Hz     /     -%.2f s",hz,10.0*(x+bw-spec.cursor.x)/bw);
         fill(dc,x,spec.cursor.y,bw,1,white);
         fill(dc,spec.cursor.x,y,1,bh,white);
-    } else swprintf(text,100,L"Frequency (Hz)     /     Time (s)");
+    } else swprintf(text,100,L"%ls",band ? L"Band solo" : L"Full mix");
     SetTextAlign(dc,TA_RIGHT);
     label(dc,width-28,height-28,spec.text,white,text);
     BitBlt(target,0,0,width,height,dc,0,0,SRCCOPY);
@@ -144,6 +200,7 @@ static LRESULT CALLBACK spec_events(HWND w,UINT msg,WPARAM key,LPARAM data) {
         TRACKMOUSEEVENT track_mouse={sizeof(TRACKMOUSEEVENT),TME_LEAVE,w,0};
         TrackMouseEvent(&track_mouse);
         spec.cursor=(POINT){(short)LOWORD(data),(short)HIWORD(data)};
+        if (spec.tracking) spec_drag(w,spec.cursor.y);
         InvalidateRect(w,NULL,FALSE);
         return 0;
     }
@@ -151,10 +208,41 @@ static LRESULT CALLBACK spec_events(HWND w,UINT msg,WPARAM key,LPARAM data) {
         spec.cursor=(POINT){0,0};
         InvalidateRect(w,NULL,FALSE);
         return 0;
-    case WM_LBUTTONDOWN:
-        spec.paused=!spec.paused;
-        if (!spec.paused) spec_clear();
-        InterlockedExchange(&spec.enabled,!spec.paused);
+    case WM_LBUTTONDOWN: {
+        POINT p={(short)LOWORD(data),(short)HIWORD(data)};
+        RECT plot=spec_plot(w);
+        if (PtInRect(&plot,p)) {
+            spec.anchor_y=p.y;
+            spec.previous_band=read_state(&spec.band);
+            spec.tracking=true;
+            spec.dragged=false;
+            SetCapture(w);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP:
+        if (!spec.tracking) return 0;
+        spec_drag(w,(short)HIWORD(data));
+        spec.tracking=false;
+        ReleaseCapture();
+        if (!spec.dragged) {
+            spec.paused=!spec.paused;
+            if (!spec.paused) spec_clear();
+            InterlockedExchange(&spec.enabled,!spec.paused);
+        }
+        InvalidateRect(w,NULL,FALSE);
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (spec.tracking) {
+            spec.tracking=false;
+            InterlockedExchange(&spec.band,spec.previous_band);
+            InvalidateRect(w,NULL,FALSE);
+        }
+        return 0;
+    case WM_RBUTTONDOWN:
+        spec.tracking=false;
+        if (GetCapture()==w) ReleaseCapture();
+        InterlockedExchange(&spec.band,0);
         InvalidateRect(w,NULL,FALSE);
         return 0;
     case WM_KEYDOWN:
@@ -166,6 +254,8 @@ static LRESULT CALLBACK spec_events(HWND w,UINT msg,WPARAM key,LPARAM data) {
     case WM_KEYUP:
     case WM_KILLFOCUS: return events(w,msg,key,data);
     case WM_DESTROY:
+        spec.tracking=false;
+        InterlockedExchange(&spec.band,0);
         InterlockedExchange(&spec.enabled,0);
         spec.hwnd=NULL;
         DeleteObject(spec.text);

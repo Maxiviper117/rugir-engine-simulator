@@ -10,7 +10,7 @@ struct Tube {
     gain: f64,
     admittance: f64,
     speed: f64,
-    cross: f64
+    loss:f64, beta:f64, cross: f64
 }
 
 fn tube(length: f64, diameter: f64, temp: f64, attenuation: f64, rate: f64, pressure: f64) -> Tube {
@@ -19,7 +19,7 @@ fn tube(length: f64, diameter: f64, temp: f64, attenuation: f64, rate: f64, pres
     let samples = std.f64.floor(d)
     let cross=area(diameter)
     let rho=pressure/(rg(1.0)*temp)
-    Tube { delay:samples.to_u64(), fraction:d-samples, gain:std.f64.exp(-attenuation*length), admittance:cross/(rho*speed), speed:speed, cross:cross }
+    Tube {loss:0.0,beta:0.0, delay:samples.to_u64(), fraction:d-samples, gain:std.f64.exp(-attenuation*length), admittance:cross/(rho*speed), speed:speed, cross:cross }
 }
 
 fn sample_delay(buffer: Vec<f64>, at: u64, index: u64, t: Tube) -> f64 {
@@ -48,7 +48,7 @@ fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate
 fn junction(weighted: f64, admittance: f64) -> f64 {2.0*weighted/admittance}
 
 struct Acoustics {
-    header:Collectors,
+    mean_flow:Vec<f64>, waves:Vec<WaveState>, prepared:bool, header:Collectors,
     tubes: Vec<Tube>,
     forward: Vec<f64>,
     backward: Vec<f64>,
@@ -56,7 +56,7 @@ struct Acoustics {
     in_b: Vec<f64>,
     bank_sum: Vec<f64>,
     bank_adm: Vec<f64>,
-    radiation_lp: Vec<f64>,
+    far:Vec<f64>, radiation_lp: Vec<f64>,
     radiation_dc: Vec<f64>,
     muffled: Vec<f64>,
     muffler_coeff: Vec<f64>,
@@ -102,9 +102,9 @@ fn create_acoustics(e: Engine, rate: f64) -> Acoustics {
         }
     }
     let total=tubes.len()
-    Acoustics {header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
+    Acoustics {mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
         in_f:Vec.filled(total,0.0),in_b:Vec.filled(total,0.0),bank_sum:Vec.filled(m,0.0),bank_adm:move adm,
-        radiation_lp:Vec.filled(m,0.0),radiation_dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),
+        far:Vec.filled(m,0.0),radiation_lp:Vec.filled(m,0.0),radiation_dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),
         muffler_coeff:move mufflers,reflect_coeff:move reflections,dc_coeff:lowpass_coeff(45.0,rate),cursor:0}
 }
 
@@ -118,22 +118,29 @@ fn connect_pair(mut a:Acoustics,l:u64,r:u64,at:u64) {
     a.backward[l*SLOTS+at]=p-a.in_f[l]
     a.forward[r*SLOTS+at]=p-a.in_b[r]
 }
+// Read all incident characteristics before solving any valve at this time.
+fn read_pipes(mut a:Acoustics) {
+    let at=a.cursor
+    a.prepared=true
+    for i in 0..a.tubes.len() {
+        let t=a.tubes[i]
+        if a.header.active {
+            let u=clamp(a.mean_flow[i]*t.admittance*t.speed/(t.cross*t.cross),-0.5*t.speed,0.5*t.speed)
+            a.in_f[i]=propagate_wave(a.forward,at,i,t,u,mut a.waves[2*i])
+            a.in_b[i]=propagate_wave(a.backward,at,i,t,-u,mut a.waves[2*i+1])
+        } else {
+            a.in_f[i]=sample_delay(a.forward,at,i,t)
+            a.in_b[i]=sample_delay(a.backward,at,i,t)
+        }
+    }
+}
+
 fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, detail_rate:f64) -> (f64,f64) {
     let n=e.cylinders.len()
     let m=e.exhaust_banks.len()
     let at=a.cursor
-    for i in 0..a.tubes.len() {
-        let t=a.tubes[i]
-        a.in_f[i]=sample_delay(a.forward,at,i,t)
-        a.in_b[i]=sample_delay(a.backward,at,i,t)
-        if a.header.active && t.delay>=2 {
-            // beta/(rho*c^2) = (gamma+1)/(2 gamma p0), gamma ~ 1.32.
-            let k=0.879*(t.delay.to_f64()+t.fraction)/e.intake.ambient_pa
-            let past=sample_delay(a.forward,(at+SLOTS-1)%SLOTS,i,t)
-            let future=sample_delay(a.forward,(at+1)%SLOTS,i,t)
-            a.in_f[i]=steepen(past,a.in_f[i],future,k)
-        }
-    }
+    if !a.prepared {read_pipes(mut a)}
+    a.prepared=false
     for i in 0..m {
         let j=n+i
         a.bank_sum[i]=a.in_b[j]*a.tubes[j].admittance
@@ -148,13 +155,16 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
     for i in 0..n {
         let k=n+3*m+3*i
         connect_pair(mut a,i,k,at)
+        // Turbulent forces and afterfire act downstream of the mass boundary.
+        if a.header.active {a.forward[k*SLOTS+at]+=a.header.disturbance[i]}
         connect_pair(mut a,k,k+1,at)
         connect_pair(mut a,k+1,k+2,at)
         let flow=a.in_f[k+2]*a.tubes[k+2].admittance
         if branches==0 {a.bank_sum[e.cylinders[i].bank]+=flow}
         else {a.header.sum[a.header.group[i]]+=flow}
     }
-    for i in 0..m {a.bank_sum[i]=junction(a.bank_sum[i],a.bank_adm[i])}
+    if a.header.active {scatter_banks(mut a)}
+    else {for i in 0..m {a.bank_sum[i]=junction(a.bank_sum[i],a.bank_adm[i])}}
     for g in 0..branches {
         let k=a.header.first+g
         a.header.sum[g]=junction(a.header.sum[g],a.header.adm[g])
@@ -165,18 +175,10 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         let j=e.cylinders[i].bank
         let t=a.tubes[i]
         let s=sources[i]
-        let reflection=0.92-0.75*s.valve_open
-        // Volume-velocity excitation, pressure = Z * U = c * mdot / area.
-        // A bounded acoustic coupling models the transfer from nonlinear
-        // gas blowdown to the small-signal duct model.
-        let drive=t.speed*s.exhaust_flow/t.cross
-        let returning=a.in_b[i]
-        if a.header.active {
-            // Resistive loss on reflection at the hot valve and port.
-            a.header.reflected[i]+=a.header.absorption[i]*(returning-a.header.reflected[i])
-            returning=0.78*returning+0.22*a.header.reflected[i]
-        }
-        a.forward[i*SLOTS+at]=drive+reflection*returning
+        // The live nozzle already solves p_face = p0 + 2*b + Z*(mdot - mean).
+        // The prescribed offline source retains its legacy valve model.
+        let reflection=if a.header.active {1.0} else {0.92-0.75*s.valve_open}
+        a.forward[i*SLOTS+at]=t.speed*s.exhaust_flow/t.cross+reflection*a.in_b[i]
         let k=n+3*m+3*i+2
         let collector=if branches==0 {a.bank_sum[j]} else {a.header.sum[a.header.group[i]]}
         a.backward[k*SLOTS+at]=collector-a.in_f[k]
@@ -190,7 +192,8 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         connect_pair(mut a,j,k,at)
         connect_pair(mut a,k,k+1,at)
         let incident=a.in_f[k+1]
-        let resp=mouth(incident,a.radiation_lp[i],a.radiation_dc[i],0.5*b.outlet_diameter_m,a.tubes[k+1].speed,detail_rate,b.microphone_distance_m,e.intake.air_temp_k)
+        let mach=if a.header.active {a.header.mach[i]} else {0.0}
+        let resp=flow_mouth(mach,incident,a.radiation_lp[i],a.radiation_dc[i],0.5*b.outlet_diameter_m,a.tubes[k+1].speed,detail_rate,b.microphone_distance_m,e.intake.air_temp_k)
         a.radiation_dc[i]=a.radiation_lp[i]
         a.radiation_lp[i]=resp.state
         a.backward[(k+1)*SLOTS+at]=resp.reflected
@@ -203,6 +206,7 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         }
         a.forward[j*SLOTS+at]=out
         let radiated=resp.far
+        a.far[i]=radiated
         a.muffled[i]+=a.muffler_coeff[i]*(radiated-a.muffled[i])
         let pan=b.pan
         left+=a.muffled[i]*std.f64.sqrt((1.0-pan)*0.5)
@@ -241,13 +245,23 @@ test "fractional delay fits the coldest longest duct at maximum oversampling" {
 @derive(Copy)
 struct Mouth {state:f64,reflected:f64,far:f64}
 fn mouth(x:f64,y:f64,z:f64,r:f64,c:f64,fs:f64,dist:f64,temp:f64)->Mouth {
+    flow_mouth(0.0,x,y,z,r,c,fs,dist,temp)
+}
+
+// Series loss from linearising the exit head rho*U^2/2 about mean U.
+// For still-air reflection -N/D the loaded denominator is D+M(D+N)/2.
+// Only the radiation part of the load reaches the far field.
+fn flow_mouth(mach:f64,x:f64,y:f64,z:f64,r:f64,c:f64,fs:f64,dist:f64,temp:f64)->Mouth {
     let n=0.167
     let a=n+2.0*0.6133
     let b=0.5*(a*a-n*n-1.0)
     let h=2.0*r*fs/c
     let d=b*h*h
-    let w=(x-(2.0-2.0*d)*y-(1.0-a*h+d)*z)/(1.0+a*h+d)
-    let refl=-(w+2.0*y+z+n*h*(w-z))
+    let m=0.5*mach
+    let v=2.0+(a+n)*h+d
+    let past=(4.0-2.0*d)*y+(2.0-(a+n)*h+d)*z
+    let w=(x-(2.0-2.0*d)*y-(1.0-a*h+d)*z-m*past)/(1.0+a*h+d+m*v)
+    let refl= -(w+2.0*y+z+n*h*(w-z))+m*(v*w+past)
     let c0=snd(temp,0.0)
     let far=0.5*r/dist*std.f64.sqrt(c/c0)*(h*(w-z)+b*h*h*(w-2.0*y+z))
     Mouth {state:w,reflected:refl,far:far}
@@ -276,5 +290,51 @@ test "simple wave moves compression earlier and conserves integrated pressure" {
         assert early>0.0 && centre>0.0 && std.f64.abs(early+centre-p)<1e-10
         assert steepen(-p,0.0,0.0,0.6)== -early
         assert steepen(p,p,p,0.6)==p
+    }
+}
+
+test "flow loaded outlet stays passive and tends to the series resistance at DC" {
+    for j in 0..5 {
+        let mach=j.to_f64()*0.2
+        let y=0.0
+        let z=0.0
+        let sum=0.0
+        let energy=0.0
+        let radiated=0.0
+        let emitted=0.0
+        for i in 0..2048 {
+            let m=flow_mouth(mach,if i==0 {1.0} else {0.0},y,z,0.026,550.0,LIVE_RATE,0.65,300.0)
+            z=y
+            y=m.state
+            sum+=m.reflected
+            energy+=m.reflected*m.reflected
+            radiated+=m.far
+            // Normalize far pressure to the outgoing power wave.
+            let h=m.far*2.0*0.65/0.026*std.f64.sqrt(snd(300.0,0.0)/550.0)
+            emitted+=h*h
+        }
+        assert std.f64.abs(sum-(mach-1.0)/(mach+1.0))<1e-8
+        assert energy+emitted<=1.0+1e-8 && std.f64.abs(radiated)<1e-9
+        if j==0 {assert std.f64.abs(energy+emitted-1.0)<1e-8}
+    }
+}
+
+test "live port uses the same incident wave for positive, reversed and sealed flux" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let m=start_live(e,.Standard)
+        warm_exhaust(mut m,e)
+        let t=m.pipes.tubes[0]
+        for i in 0..3 {
+            let at=m.pipes.cursor
+            for k in 0..6 {m.pipes.backward[(at+SLOTS+2-t.delay-k)%SLOTS]=500.0}
+            read_pipes(mut m.pipes)
+            let incident=m.pipes.in_b[0]
+            assert incident>0.0
+            let flow=if i==0 {0.0} else if i==1 {0.01} else {-0.02}
+            drive_primary(mut m,0,flow,if i==0 {0.0} else {0.6})
+            let _mix=live_exhaust(e,mut m)
+            assert std.f64.abs(m.pipes.forward[at]-incident-flow*t.speed/t.cross)<1e-8
+        }
     }
 }

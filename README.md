@@ -57,7 +57,9 @@ This version has a 1200 Ã— 716 layout and supports the eleven built-in engine
 Press **F2** or click **Spectrogram** in the Blood dashboard to open a separate resizable window. The newest sound enters at the right. The plot shows ten seconds of the stereo master before monitor volume, so you can turn the volume down and still see the engine harmonics.
 
 - Move the pointer over the plot to read frequency and time. The vertical scale is logarithmic from 32 Hz to 16,384 Hz.
-- Click to freeze the plot while the engine keeps running. Click again to start a fresh history.
+- **Drag vertically** across the plot to hear only that frequency range. The green lines mark the band and the header shows both edges in Hz. For example, drag from 64 to 128 Hz to listen for low rumble. Drag again to select a different range.
+- **Right-click** to restore the full mix. Closing the window also clears isolation. The plot, meters and recordings always use the full mix.
+- Click without dragging to freeze the plot while the engine keeps running. You can still select a band on the frozen plot to monitor live audio. Click again to start a fresh history.
 - Press **F2** again or close the spectrogram window to keep driving without the plot. **Esc** closes the focused window.
 
 The analyzer uses a 4,096-sample Hann window at 48 kHz with a new column every 20 ms. It combines power from the two channels so opposite-phase signals remain visible. The color scale spans âˆ’90 to 0 dBFS. If drawing falls behind, the analyzer can skip samples to keep playback running.
@@ -226,7 +228,7 @@ Press **C** or click **Exterior** or **Cockpit** on a car. The MT-10 uses **Ride
 
 Click **ENG+EXH** or press **V** four times from Exterior for an equal blend of the engine bay and stereo exhaust microphones. Lower **Exhaust** for more engine detail, or lower **Intake** and **Mechanical** to bring the exhaust forward. **Home** resets the faders.
 
-Use the **Rugir Live** window with a Windows playback device that supports 48 kHz stereo. Volume starts at 35%. The terminal stays occupied until the window closes.
+Use the **Rugir Live** window with a Windows playback device that supports 48 kHz stereo. Volume starts at 100%. The terminal stays occupied until the window closes.
 
 | Key | Action |
 | --- | --- |

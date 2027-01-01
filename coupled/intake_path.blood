@@ -1,0 +1,141 @@
+namespace rugir.coupled
+
+// SI acoustic circuit. The pressure state is the fluctuating suction
+// in the plenum and the flow state points inward through the airbox.
+struct IntakePath {
+    filter:f64, inertance:f64, compliance:f64, resistance:f64,
+    drive:f64, suction:f64, flow:f64, axial:f64, quadrature:f64, step:f64
+}
+
+fn intake_path(b:Intake,rho:f64,c:f64) -> IntakePath {
+    let d=0.001*b.throttle_diameter_mm
+    let cross=area(d)
+    // Equivalent pleated medium. Parallel circular pores, Poiseuille
+    // resistance 8 mu L/(r^2 A_open). Shared estimates until measured.
+    let open=4.0*cross*0.5
+    let depth=0.001
+    let pore=0.000025
+    let filter=8.0*viscosity(b.air_temp_k)*depth/(pore*pore*open)
+    let inertance=rho*((0.10+d)/cross+depth/open)
+    IntakePath {filter:filter,inertance:inertance,compliance:0.001*b.plenum_l/(rho*c*c),
+        resistance:0.0,drive:0.0,suction:0.0,flow:0.0,axial:0.0,quadrature:0.0,
+        step:PI*c/(LIVE_RATE*std.f64.pow(0.001*b.plenum_l,1.0/3.0))}
+}
+
+// Solve the series restriction and isothermal plenum implicitly. Positive
+// volume flow is referenced to ambient density. The nozzle uses the same
+// frozen gamma and critical pressure ratio as the live chamber valves.
+fn throttle_flow(free:f64,b:Intake,cross:f64,rho:f64,filter:f64) -> f64 {
+    let ambient=b.ambient_pa
+    let delta=(1.0-free)*ambient
+    if delta==0.0 || cross<=0.0 {return 0.0}
+    let rt=ambient/rho
+    let storage=ambient/(0.001*b.plenum_l*LIVE_RATE)
+    let sign=if delta>0.0 {1.0} else {-1.0}
+    let high=ambient*std.num.max(1.0,free)
+    let lo=0.0
+    let hi=std.num.min(std.f64.abs(delta)/(storage+filter),live_nozzle(high,rt,0.0,cross)/rho)
+    for j in 0..14 {
+        let q=0.5*(lo+hi)
+        let entry=ambient-sign*filter*q
+        let box=ambient*free+sign*storage*q
+        let m=if sign>0.0 {live_nozzle(entry,rt,std.num.max(0.0,box),cross)}
+            else {live_nozzle(box,rt,entry,cross)}
+        if m>rho*q {lo=q} else {hi=q}
+    }
+    sign*0.5*(lo+hi)
+}
+
+// Area averaging N independent patches reduces RMS by sqrt(N).
+// Use the duct mixing length for the largest coherent diameter, then
+// quarter it for each smaller eddy scale. Keep the inertial-range weights.
+fn patch_velocity(mut e:Eddy,u:f64,d:f64,rho:f64,temp:f64) -> f64 {
+    fluctuation(mut e,u,d,rho,temp,0.07)
+}
+
+// Compact axial force per duct area. Linearize the fluctuating momentum
+// flux about the local jet speed and bound it by the available pressure drop.
+fn throttle_dipole(drop:f64,ratio:f64,u:f64,v:f64) -> f64 {
+    if u==0.0 {return 0.0}
+    drop*ratio*clamp(2.0*v/u,-1.0,1.0)
+}
+
+// Uniform compression and first axial mode of an equivalent cubic box.
+// Ports at opposite ends have opposite signs for cos(pi*x/length).
+// Its mean-square mode shape is 1/2, giving modal compliance C/2.
+// Solve both pressures and neck flow together by backward Euler.
+// L dQ/dt = p_uniform + p_axial + dipole - (R_filter + R_throttle) Q.
+fn neck_flow(mut path:IntakePath,demand:f64) -> f64 {
+    let z=1.0/(LIVE_RATE*path.compliance)
+    let mass=LIVE_RATE*path.inertance
+    let w=path.step
+    let k=1.0/(1.0+w*w)
+    let axial=k*(path.axial-w*path.quadrature-2.0*z*demand)
+    let total=mass+z+2.0*z*k+path.resistance+path.filter
+    path.flow=(mass*path.flow+path.suction+z*demand+axial+path.drive)/total
+    path.suction+=z*(demand-path.flow)
+    path.axial=axial-2.0*z*k*path.flow
+    path.quadrature+=w*path.axial
+    path.flow
+}
+
+test "throttle mass balance includes reverse flow, choking and filter pressure loss" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let b=e.intake
+        let a=airbox(e,base_voice())
+        let cross=0.72*area(a.neck)
+        assert throttle_flow(1.0,b,cross,a.rho,a.path.filter)==0.0
+        assert throttle_flow(1.1,b,cross,a.rho,a.path.filter)<0.0
+        let choked=throttle_flow(0.1,b,cross,a.rho,0.0)
+        assert choked==throttle_flow(0.2,b,cross,a.rho,0.0)
+        assert throttle_flow(0.1,b,cross,a.rho,a.path.filter)<choked
+        let inlet=intake_port(mut a,0,0.03,0.0003,2,0.9)
+        let reverse=intake_port(mut a,1,-0.01,0.0003,2,0.9)
+        assert inlet>0.0 && reverse<0.0
+        assert std.f64.abs(a.demand*a.rho-0.02)<1e-10
+        let initial=a.pressure
+        fill_intake(mut a,idle(),b)
+        let mass=(a.pressure-initial)*0.001*b.plenum_l*a.rho
+        assert std.f64.abs(mass*LIVE_RATE-a.throat*a.rho+0.02)<1e-10
+        assert a.demand==0.0
+    }
+}
+
+test "intake patches attenuate incoherent stress and the throttle source requires flow and pressure loss" {
+    let a=eddy(2301)
+    let b=eddy(2301)
+    let total=0.0
+    let patches=0.0
+    for i in 0..12000 {
+        let u=fluctuation(mut a,50.0,0.04,1.2,300.0,0.0)
+        let v=patch_velocity(mut b,50.0,0.04,1.2,300.0)
+        total+=u*u
+        patches+=v*v
+    }
+    assert patches>0.0 && patches<0.01*total
+    assert patch_velocity(mut b,0.0,0.0,1.2,300.0)==0.0
+    assert throttle_dipole(0.0,0.5,50.0,0.1)==0.0
+    assert throttle_dipole(3000.0,0.5,0.0,0.1)==0.0
+    assert throttle_dipole(3000.0,0.5,50.0,0.1)==2.0*throttle_dipole(1500.0,0.5,50.0,0.1)
+}
+
+test "airbox stores and dissipates energy with no drive and changing restriction" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let a=airbox(e,base_voice())
+        let initial=0.0
+        let previous=0.0
+        for i in 0..24000 {
+            a.path.resistance=if i%100<50 {0.0} else {3.0*a.path.filter}
+            let q=neck_flow(mut a.path,if i==0 {0.1} else {0.0})
+            let p=a.path
+            let energy=0.5*(p.inertance*q*q+p.compliance*(p.suction*p.suction+
+                0.5*(p.axial*p.axial+p.quadrature*p.quadrature)))
+            if i==0 {initial=energy}
+            else {assert energy+(p.filter+p.resistance)*q*q/LIVE_RATE<=previous+1e-18}
+            previous=energy
+        }
+        assert initial>0.0 && previous<1e-6*initial
+    }
+}
