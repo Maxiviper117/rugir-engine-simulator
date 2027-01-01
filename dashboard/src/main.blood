@@ -184,25 +184,25 @@ fn instruments(s:Display,mut v:ui.View<Msg>) {
 fn flyby_panel(s:Display,mut v:ui.View<Msg>) {
     let fields:Vec<str>=["Speed","Engine speed","Mic distance","Mic height","Temperature","Mic spacing"]
     let units:Vec<str>=["km/h","RPM","cm","cm","deg C","cm"]
-    let running=s.data[275]>0
+    let running=s.data[276]>0
     v.col("settings",ui.Box {gap:7.0}) {mut v =>
         for i in 0..6 {
             v.row("field$i",controls()) {mut v =>
                 cell(mut v,"field",fields[i],183.0,14.0,MUTED,.Left)
                 control(mut v,"-",false,420+2*i.to_i32(),.Fixed(40.0))
-                let value=s.data[265+i]
+                let value=s.data[266+i]
                 let unit=units[i]
                 cell(mut v,"value","$value $unit",132.0,16.0,WHITE,.Center)
                 control(mut v,"+",false,421+2*i.to_i32(),.Fixed(40.0))
             }
         }
         v.row("paths",controls()) {mut v =>
-            control(mut v,if s.data[270]==0 {"Mono"} else if s.data[271]==1 {"Headphones"} else {"Stereo"},s.data[271]==1,432,.Fill)
-            control(mut v,"Asphalt reflection",s.data[272]==1,433,.Fill)
+            control(mut v,if s.data[271]==0 {"Mono"} else if s.data[272]==1 {"Headphones"} else {"Stereo"},s.data[272]==1,432,.Fill)
+            control(mut v,"Asphalt reflection",s.data[273]==1,433,.Fill)
         }
         v.row("filters",controls()) {mut v =>
-            control(mut v,"Air absorption",s.data[273]==1,434,.Fill)
-            control(mut v,"Directivity",s.data[274]==1,435,.Fill)
+            control(mut v,"Air absorption",s.data[274]==1,434,.Fill)
+            control(mut v,"Directivity",s.data[275]==1,435,.Fill)
         }
         v.row("run",controls()) {mut v =>
             if running {control(mut v,"Stop pass",true,438,.Fill)}
@@ -241,6 +241,7 @@ fn presets() -> Vec<Preset> {
         Preset {slot:5,name:"Ferrari F50",detail:"4.7 L   /   Naturally aspirated",layout:"V12",bike:false},
         Preset {slot:4,name:"Lexus LFA",detail:"4.8 L   /   Naturally aspirated",layout:"V10",bike:false},
         Preset {slot:9,name:"Lamborghini Gallardo",detail:"5.0 L   /   First generation",layout:"V10",bike:false},
+        Preset {slot:13,name:"Audi Sport quattro S1 E2",detail:"2.1 L   /   Group B   /   K27 turbo",layout:"I5",bike:false},
         Preset {slot:7,name:"BMW M3 GTR",detail:"4.0 L   /   P60   /   Straight-cut gears",layout:"V8",bike:false},
         Preset {slot:6,name:"BMW E46 M3",detail:"3.2 L   /   S54   /   Inline-six",layout:"I6",bike:false},
         Preset {slot:3,name:"Cross-plane V8",detail:"5.0 L   /   Cross-plane crank",layout:"V8",bike:false},
@@ -340,7 +341,7 @@ fn draw(s:Display,mut v:ui.View<Msg>) {
             v.row("body",ui.Box {gap:16.0,h:.Fixed(505.0)}) {mut v =>
                 v.col("drive",ui.Box {w:.Fixed(668.0),h:.Fill,gap:11.5,style:panel}) {mut v =>
                     dial(s,mut v)
-                    let views:Vec<str>=["Exterior",if s.data[2]==8 || s.data[2]>=11 {"Rider"} else {"Cockpit"},"Engine","Exhaust","Eng+Exh"]
+                    let views:Vec<str>=["Exterior",if s.data[2]==8 || s.data[2]==11 || s.data[2]==12 {"Rider"} else {"Cockpit"},"Engine","Exhaust","Eng+Exh"]
                     let rooms:Vec<str>=["Road","Tunnel","Garage","Trackside"]
                     v.row("mics",controls()) {mut v =>
                         row_title(mut v,"V   SOUND")
@@ -422,9 +423,9 @@ pub fn main() -> u8 fails {std.sys.IoError,std.Malformed} {
         let name=if args.len()==0 {"v12"} else {args[0]}
         let preset=if name=="lfa" {"v10"} else if name=="m3" {"s54"} else if name=="gtr" {"p60"} else {name}
         let builtin=preset=="i4" || preset=="v6" || preset=="v8" || name=="lfa" || preset=="v12"
-            || preset=="s54" || preset=="p60" || preset=="mt10" || preset=="gallardo" || preset=="s1000r" || preset=="s1000rr"
+            || preset=="s54" || preset=="p60" || preset=="mt10" || preset=="gallardo" || preset=="s1000r" || preset=="s1000rr" || preset=="s1e2"
         if args.len()>1 {
-            std.sys.Stdio.eprintln("Usage: rugir-ui [i4|v6|v8|lfa|v12|m3|gtr|mt10|gallardo|s1000r|s1000rr|ENGINE.json]")
+            std.sys.Stdio.eprintln("Usage: rugir-ui [i4|v6|v8|lfa|v12|m3|gtr|mt10|gallardo|s1000r|s1000rr|s1e2|ENGINE.json]")
             return 2
         }
         let path=if builtin {"examples/v2/$preset.json"} else {name}

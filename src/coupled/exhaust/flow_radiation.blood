@@ -48,8 +48,6 @@ fn flow_sources(mut bank:LiveBank,b:Exhaust,rho:f64,inlet:Inflow,mix:f64) {
     bank.edge_pa=rho*(1.0-ratio)*edge*packet.0
     // Density perturbation doing work through the contraction.
     bank.entropy_pa=0.5*rho*edge*edge*(1.0-ratio*ratio)*packet.1
-    let turbulent=eddy_sample(mut bank.merging,u,b.diameter_m,bank.collector_gas.k)
-    bank.collector_pa=rho*u*turbulent
 }
 
 test "convected disturbance waits for displacement and survives a brief stall" {

@@ -10,7 +10,7 @@ fn meter_probe(mut probes:Vec<Probe>,name:str,index:u64) {
     probes.push(Probe {name:name.clone(),index:index,samples:0,mean:0.0,rms:0.0,peak_abs:0.0,band_rms:0.0,re:Vec.filled(4,0.0),im:Vec.filled(4,0.0)})
 }
 
-fn source_probes(n:u64,banks:u64) -> Vec<Probe> {
+fn source_probes(n:u64,banks:u64,groups:u64) -> Vec<Probe> {
     let p:Vec<Probe>=[]
     for i in 0..n {
         meter_probe(mut p,"cylinder_pa",i)
@@ -47,12 +47,47 @@ fn source_probes(n:u64,banks:u64) -> Vec<Probe> {
         meter_probe(mut p,"mouth_pa",i)
         meter_probe(mut p,"radiated_w",i)
     }
+    for i in 0..(banks+groups) {
+        for name in ["merge_local_pa","merge_drive_pa","merge_jump_pa","merge_available_w","merge_work_w","merge_heat_w"] {
+            meter_probe(mut p,name,i)
+        }
+    }
+    // Tube order matches create_acoustics followed by fitted secondaries.
+    for i in 0..(4*n+3*banks+groups) {
+        for name in ["inlet_forward_w","inlet_backward_w","exit_forward_w","exit_backward_w"] {
+            meter_probe(mut p,name,i)
+        }
+    }
     meter_probe(mut p,"receiver_left",0)
     meter_probe(mut p,"receiver_right",1)
     for name in ["dry_exhaust","dry_intake","dry_block","dry_gears","dry_axle","dry_road"] {
         meter_probe(mut p,name,0)
     }
     move p
+}
+
+// Directional plane-wave power, excluding mean enthalpy transport.
+fn detect_pipes(mut s:CycleStats,a:Acoustics,at:u64) {
+    let base=s.probes.len()-8-4*a.tubes.len()
+    for i in 0..a.tubes.len() {
+        let j=base+4*i
+        let y=a.tubes[i].admittance
+        let x=a.forward[i*SLOTS+at]
+        let r=a.backward[i*SLOTS+at]
+        detect(mut s,j,y*x*x)
+        detect(mut s,j+1,y*a.in_b[i]*a.in_b[i])
+        detect(mut s,j+2,y*a.in_f[i]*a.in_f[i])
+        detect(mut s,j+3,y*r*r)
+    }
+}
+
+fn detect_merge(mut s:CycleStats,base:u64,m:Merge) {
+    detect(mut s,base,m.hydro)
+    detect(mut s,base+1,m.drive)
+    detect(mut s,base+2,m.jump)
+    detect(mut s,base+3,m.available)
+    detect(mut s,base+4,m.work)
+    detect(mut s,base+5,m.heat)
 }
 
 fn sample_probe(mut p:Probe,x:f64) {

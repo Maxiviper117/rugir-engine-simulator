@@ -53,27 +53,20 @@ fn exchange_k(mut a:GasCell,mut b:GasCell,conductance:f64) {
 }
 
 @derive(Copy)
-struct Inflow {mass:f64, energy:f64, momentum:f64, kinetic:f64}
-fn no_flow() -> Inflow {Inflow {mass:0.0,energy:0.0,momentum:0.0,kinetic:0.0}}
+struct Inflow {mass:f64, energy:f64, axial:f64, lateral:f64, vertical:f64, lost:f64}
+fn no_flow() -> Inflow {Inflow {mass:0.0,energy:0.0,axial:0.0,lateral:0.0,vertical:0.0,lost:0.0}}
 
-fn collect(mut f:Inflow,mass:f64,k:f64,u:f64) {
-    f.mass+=mass
-    f.energy+=mass*k
-    f.momentum+=mass*u
-    f.kinetic+=0.5*mass*u*u
-}
-
-// Inelastic axial mixing loss, computed before the streams merge.
+// Inelastic mixing in the centre-of-mass frame, in joules per sample.
 fn mixing_loss(f:Inflow) -> f64 {
-    if f.mass<=0.0 {return 0.0}
-    std.num.max(0.0,f.kinetic-0.5*f.momentum*f.momentum/f.mass)
+    f.lost
 }
 
 test "mixing and diffusion conserve energy and identical streams have no mixing loss" {
     let f=no_flow()
-    collect(mut f,0.5,0.0,10.0)
+    let axis=MergeAxis {x:1.0,y:0.0,z:0.0}
+    merge_stream(mut f,axis,0.5,0.0,10.0)
     assert mixing_loss(f)==0.0
-    collect(mut f,0.5,0.0,30.0)
+    merge_stream(mut f,axis,0.5,0.0,30.0)
     assert mixing_loss(f)==50.0
     let a=gas_cell()
     let b=gas_cell()

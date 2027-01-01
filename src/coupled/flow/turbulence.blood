@@ -7,14 +7,14 @@ struct BandNoise {seed:u64, slow:f64, fast:f64}
 
 struct Eddy {
     large:BandNoise, medium:BandNoise, fine:BandNoise,
-    energy:f64, rms:f64, hz:f64
+    energy:f64, rms:f64, hz:f64, local:f64
 }
 
 fn noise_band(seed:u64) -> BandNoise {BandNoise {seed:seed,slow:0.0,fast:0.0}}
 
 fn eddy(seed:u64) -> Eddy {
     Eddy {large:noise_band(seed),medium:noise_band(seed+1000003),fine:noise_band(seed+2000003),
-        energy:0.0,rms:0.0,hz:0.0}
+        energy:0.0,rms:0.0,hz:0.0,local:0.0}
 }
 
 // Sutherland viscosity (air approximation for burnt gas too).
@@ -51,19 +51,20 @@ fn eddy_sample(mut e:Eddy,speed:f64,d:f64,energy:f64) -> f64 {
 
 fn eddy_bands(mut e:Eddy,speed:f64,d:f64,energy:f64,patch:f64) -> f64 {
     e.rms=std.f64.sqrt(2.0*energy/3.0)
-    if e.rms==0.0 {return 0.0}
+    if e.rms==0.0 {e.local=0.0; return 0.0}
     e.hz=clamp(0.2*std.num.max(speed,e.rms)/d,1.0,LIVE_RATE/12.0)
     // Equal log-wavenumber intervals at D, D/4 and D/16.
     // Integrating the inertial-range -5/3 law gives variance ~ L^(2/3).
     let large=band_sample(mut e.large,e.hz)
     let medium=band_sample(mut e.medium,4.0*e.hz)
     let fine=band_sample(mut e.fine,16.0*e.hz)
+    e.local=e.rms*(large+0.629960525*medium+0.396850263*fine)/std.f64.sqrt(1.554340394)
     // A nonzero patch is the coherent diameter divided by aperture
     // diameter. RMS falls as 1/sqrt(N) independently for each scale.
     if patch>0.0 {
         return patch*e.rms*(large+0.629960525*medium/4.0+0.396850263*fine/16.0)/std.f64.sqrt(1.554340394)
     }
-    e.rms*(large+0.629960525*medium+0.396850263*fine)/std.f64.sqrt(1.554340394)
+    e.local
 }
 
 fn band_sample(mut e:BandNoise,hz:f64) -> f64 {

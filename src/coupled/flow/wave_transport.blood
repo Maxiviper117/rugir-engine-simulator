@@ -1,18 +1,47 @@
 namespace rugir.coupled
 
-@derive(Copy)
-struct WaveState {mean:f64,slow:f64,fast:f64}
-fn quiet_wave() -> WaveState {WaveState {mean:0.0,slow:0.0,fast:0.0}}
+struct WaveState {mean:f64,a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64}
+fn quiet_wave() -> WaveState {WaveState {mean:0.0,a:0.0,b:0.0,c:0.0,d:0.0,e:0.0,f:0.0,g:0.0,h:0.0}}
 
 // Local gas properties are frozen over one live block. Kirchhoff wide
-// tube attenuation at 500 Hz, with two relaxation bands for sqrt(f).
-fn hot_tube(mut t:Tube,temp:f64,p:f64) {
+// tube attenuation at 500 Hz, scaled by the diffusion operator below.
+fn hot_tube(mut t:Tube,temp:f64,p:f64,fs:f64) {
     let rho=p/(rg(1.0)*temp)
     let gamma=t.speed*t.speed/(rg(1.0)*temp)
-    let time=(t.delay.to_f64()+t.fraction)/LIVE_RATE
+    let time=(t.delay.to_f64()+t.fraction)/fs
     t.admittance=t.cross/(rho*t.speed)
     t.beta=(gamma+1.0)/(2.0*gamma*p)
     t.loss=time*std.f64.sqrt(PI*500.0*viscosity(temp)*PI/(rho*t.cross))*(1.0+(gamma-1.0)/std.f64.sqrt(0.71))
+}
+
+// Positive real approximation to sqrt(s) via log-spaced quadrature of
+// sqrt(p) s/(s+p) d(log p)/pi. Normalise the real part at 500 Hz.
+// Each trapezoidal high pass contributes b*(y-memory). Solve for the
+// transmitted pressure y implicitly so even long segments remain passive.
+fn wall_wave(mut w:WaveState,x:f64,loss:f64,fs:f64) -> f64 {
+    let k=PI/fs
+    let a=1.0/(1.0+k*8.0)
+    let b=1.0/(1.0+k*32.0)
+    let c=1.0/(1.0+k*128.0)
+    let d=1.0/(1.0+k*512.0)
+    let e=1.0/(1.0+k*2048.0)
+    let f=1.0/(1.0+k*8192.0)
+    let g=1.0/(1.0+k*32768.0)
+    let h=1.0/(1.0+k*131072.0)
+    // Fold the unresolved low-frequency geometric tail into the first pole.
+    let scale=loss*1.3862943611198906/PI*std.f64.sqrt(16.0/500.0)
+    let total=2.0*a+2.0*b+4.0*c+8.0*d+16.0*e+32.0*f+64.0*g+128.0*h
+    let history=2.0*a*w.a+2.0*b*w.b+4.0*c*w.c+8.0*d*w.d+16.0*e*w.e+32.0*f*w.f+64.0*g*w.g+128.0*h*w.h
+    let y=(x+scale*history)/(1.0+scale*total)
+    w.a+=2.0*(1.0-a)*(y-w.a)
+    w.b+=2.0*(1.0-b)*(y-w.b)
+    w.c+=2.0*(1.0-c)*(y-w.c)
+    w.d+=2.0*(1.0-d)*(y-w.d)
+    w.e+=2.0*(1.0-e)*(y-w.e)
+    w.f+=2.0*(1.0-f)*(y-w.f)
+    w.g+=2.0*(1.0-g)*(y-w.g)
+    w.h+=2.0*(1.0-h)*(y-w.h)
+    y
 }
 
 fn interpolate_wave(a:f64,b:f64,c:f64,d:f64,x:f64) -> f64 {
@@ -22,7 +51,7 @@ fn interpolate_wave(a:f64,b:f64,c:f64,d:f64,x:f64) -> f64 {
 
 // Upstream and downstream each have their own retarded clock, nonlinear
 // flux and wall memory. No tap ever reads the slot being written.
-fn propagate_wave(buf:Vec<f64>,at:u64,i:u64,t:Tube,u:f64,mut w:WaveState) -> f64 {
+fn propagate_wave(buf:Vec<f64>,at:u64,i:u64,t:Tube,u:f64,fs:f64,mut w:WaveState) -> f64 {
     let scale=t.speed/(t.speed+u)
     let delay=std.num.max(1.0,(t.delay.to_f64()+t.fraction)*scale)
     let m=std.f64.floor(delay).to_u64()
@@ -41,11 +70,27 @@ fn propagate_wave(buf:Vec<f64>,at:u64,i:u64,t:Tube,u:f64,mut w:WaveState) -> f64
         x=w.mean+steepen(past-w.mean,now-w.mean,next-w.mean,t.beta*delay*scale)
     }
     // Separate the slowly varying through-flow from acoustic steepening.
-    w.mean+=(x-w.mean)/(0.05*LIVE_RATE)
-    w.slow+=0.06335398*(x-w.slow)
-    w.fast+=0.48029736*(x-w.fast)
-    let loss=t.loss*scale
-    t.gain*(x+loss*(2.0*w.slow+6.0*w.fast))/(1.0+8.0*loss)
+    w.mean+=(x-w.mean)/(0.05*fs)
+    t.gain*wall_wave(mut w,x,t.loss*scale,fs)
+}
+
+test "wall attenuation follows the square root law across sample rates" {
+    for j in 0..3 {
+        let fs=48000.0*(1<<j).to_f64()
+        let t=tube(0.5,0.05,700.0,0.0,fs,101325.0)
+        hot_tube(mut t,700.0,101325.0,fs)
+        for freq in [500.0f64,2000.0,8000.0] {
+            let w=quiet_wave()
+            let sum=0.0
+            let count=fs.to_u64()/20
+            for i in 0..(2*count) {
+                let y=wall_wave(mut w,std.f64.sin(2.0*PI*freq*i.to_f64()/fs),t.loss,fs)
+                if i>=count {sum+=y*y}
+            }
+            let loss=1.0-std.f64.sqrt(2.0*sum/count.to_f64())
+            assert bounded(loss/(t.loss*std.f64.sqrt(freq/500.0)),0.92,1.08)
+        }
+    }
 }
 
 test "fractional retarded transport converges toward the analytical travelling wave" {
@@ -60,7 +105,7 @@ test "fractional retarded transport converges toward the analytical travelling w
         for i in 0..2048 {
             let time=i.to_f64()/fs
             buf[i]=std.f64.sin(time*omega)
-            let actual=propagate_wave(buf,i,0,t,36.0,mut w)
+            let actual=propagate_wave(buf,i,0,t,36.0,fs,mut w)
             if i>=512 {
                 let exact=std.f64.sin((time-0.12345/(t.speed+36.0))*omega)
                 error+=(exact-actual)*(exact-actual)

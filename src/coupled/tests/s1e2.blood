@@ -1,0 +1,32 @@
+namespace rugir.coupled
+
+test "S1 E2 has five evenly spaced firings and builds boost through the live exhaust" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/s1e2.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let a=s.active
+        assert s.slots[a]==13 && s.motors[a].road.vehicle==.S1e2
+        assert bounded(s.motors[a].swept*1000000.0,2109.0,2111.0)
+        let order:Vec<u64>=[1,2,4,5,3]
+        let e=s.engines[a]
+        assert e.cylinders.len()==5 && e.exhaust_banks.len()==1
+        for j in 0..5 {
+            assert e.cylinders[j].id==order[j] && e.cylinders[j].fire_deg==144.0*j.to_f64()
+        }
+        assert ratio(1,.S1e2)==16.0 && bounded(ratio(6,.S1e2),4.06,4.07)
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        begin_pass(mut s.motors[a],default_pass())
+        for i in 0..180 {
+            live_block(e,mut s.motors[a],1.0,mut pcm)
+            for j in 0..pcm.len() {assert bounded(pcm[j],-0.941,0.941)}
+        }
+        let shaft=s.motors[a].turbo.shaft
+        assert shaft.turbine_power>0.0 && shaft.compressor_power>0.0
+        assert bounded(shaft.boost,10000.0,150000.0) && s.motors[a].inlet.pressure>1.05
+        assert s.motors[a].cams.advance==0.0 && s.motors[a].cams.retard==0.0
+        let b=s.motors[a].turbo
+        spool(mut b,0.0,0.0,0.0,e.intake.ambient_pa,850.0)
+        assert b.shaft.boost==0.0 && b.shaft.shaft_rpm>0.9*shaft.shaft_rpm
+        assert !s.motors[0].turbo.spec.enabled
+    }
+}

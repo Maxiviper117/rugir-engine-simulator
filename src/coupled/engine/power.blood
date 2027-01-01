@@ -40,7 +40,7 @@ fn crank_work(mut p:PowerUnit,torque:f64,delta:f64) {
 // Positions move continuously, including when crossing valve events.
 struct Breathing {
     advance:f64, retard:f64, in_step:f64, step:f64, capacity:f64, ve:f64,
-    individual:bool, ports:Vec<f64>, correction:Vec<f64>
+    individual:bool, fixed_cams:bool, ports:Vec<f64>, correction:Vec<f64>
 }
 
 fn breathing(e:Engine,v:Vehicle) -> Breathing {
@@ -54,13 +54,13 @@ fn breathing(e:Engine,v:Vehicle) -> Breathing {
     }
     Breathing {advance:0.0,retard:0.0,in_step:0.0,step:0.0,capacity:clamp(effective/14.0,0.3,1.4),
         ve:1.0,individual:v==.M3 || v==.Lfa || v==.Gtr || motorcycle(v),
-        ports:Vec.filled(n,0.32),correction:move trim}
+        fixed_cams:v==.S1e2,ports:Vec.filled(n,0.32),correction:move trim}
 }
 
 fn move_cams(mut b:Breathing,r:Rev,e:Engine) {
     let speed=r.rpm/e.redline_rpm
     let mid=clamp(1.0-5.0*(speed-0.55)*(speed-0.55),0.0,1.0)
-    let target=mid*r.plate
+    let target=if b.fixed_cams {0.0} else {mid*r.plate}
     b.in_step=0.00028*(15.0*target-b.advance)
     b.advance+=b.in_step
     b.step=0.00021*(6.0*target-b.retard)

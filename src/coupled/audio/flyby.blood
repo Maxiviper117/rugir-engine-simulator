@@ -12,6 +12,10 @@ fn valid_pass(c:PassSettings,limit:f64) -> bool {
 }
 
 fn begin_pass(mut m:LiveEngine,c:PassSettings) {
+    if m.turbo.spec.enabled {
+        m.turbo=boost_system(m.road.vehicle)
+        m.inlet.pressure=std.num.min(1.0,m.inlet.pressure)
+    }
     m.stats=empty_stats()
     m.stage.cursor=0
     m.stage.field.config=c
@@ -41,7 +45,8 @@ pub fn capture_pass(text:str,config:str,lfa:bool) -> Option<PassCapture> needs {
     let c=std.json.decode<PassSettings>(config) ?? {return .None}
     if !valid_pass(c,s.engines[a].redline_rpm) {return .None}
     begin_pass(mut s.motors[a],c)
-    s.motors[a].stats.probes=source_probes(s.engines[a].cylinders.len(),s.engines[a].exhaust_banks.len())
+    s.motors[a].stats.probes=source_probes(s.engines[a].cylinders.len(),s.engines[a].exhaust_banks.len(),
+        s.motors[a].pipes.header.bank.len())
     prepare_probes(mut s.motors[a].stats)
     s.motors[a].stats.trace=Vec.filled(PASS_BLOCKS*LIVE_FRAMES*4,0.0)
     let out:Vec<f64>=Vec.filled(PASS_BLOCKS*LIVE_FRAMES*2,0.0)

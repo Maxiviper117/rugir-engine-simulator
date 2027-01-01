@@ -114,7 +114,7 @@ fn segment_temp(t:f64,inlet:f64,mass:f64,d:f64,length:f64,b:Exhaust,p:f64) -> f6
 fn segment_speed(mut tube:Tube,t:f64,p:f64) {
     let c=snd(t,1.0)
     retime_pipe(mut tube,tube.speed/c)
-    hot_tube(mut tube,t,p)
+    hot_tube(mut tube,t,p,LIVE_RATE)
 }
 
 fn warm_exhaust(mut motor:LiveEngine,e:Engine) {

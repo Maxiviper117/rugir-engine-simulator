@@ -131,10 +131,10 @@ int32_t rugir_dash_poll(void) {
     snapshot[51]=spec.hwnd!=NULL;
     for (int i=0;i<BANDS+2;i++) snapshot[24+i]=read_state(&readings[i])/10;
     snapshot[52]=library_open;
-    for (int i=0;i<10;i++) snapshot[265+i]=read_state(&fly_settings[i]);
-    if (snapshot[266]>engines[a].redline) snapshot[266]=engines[a].redline;
-    snapshot[275]=read_state(&fly_remaining);
-    if (snapshot[275]) snapshot[9]=3;
+    for (int i=0;i<10;i++) snapshot[266+i]=read_state(&fly_settings[i]);
+    if (snapshot[267]>engines[a].redline) snapshot[267]=engines[a].redline;
+    snapshot[276]=read_state(&fly_remaining);
+    if (snapshot[276]) snapshot[9]=3;
     for (int i=0;i<engine_count;i++) snapshot[252+engines[i].slot]=engines[i].redline;
     AcquireSRWLockShared(&dyno_lock);
     for (int i=0;i<TELEMETRY;i++) snapshot[64+i]=(int32_t)lround(telemetry[i]);

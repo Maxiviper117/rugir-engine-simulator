@@ -17,7 +17,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 12 };
+enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 13 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -185,7 +185,7 @@ static int choice_at(POINT point) {
 static const struct { const wchar_t *caption; int extra; } tabs[MAX_ENGINES+2] = {
     {L"",0}, {L"I4",0}, {L"V6",0}, {L"V8",0}, {L"LFA",0},
     {L"F50",0}, {L"M3",0}, {L"GTR",0}, {L"MT-10",16},
-    {L"Gallardo",34}, {L"File",0}, {L"S1000R",28}, {L"S1000RR",32}
+    {L"Gallardo",34}, {L"File",0}, {L"S1000R",28}, {L"S1000RR",32}, {L"S1",0}
 };
 
 static RECT tab_rect(int index) {
@@ -445,7 +445,7 @@ static void draw(HDC dest) {
     for (int i=0; i<CHOICES; ++i) {
         RECT r=choices[i].bounds;
         bool on=read_state(choices[i].mode)==choices[i].value;
-        bool rider=choices[i].mode==&position && choices[i].value==1 && (engines[active].slot==8 || engines[active].slot>=11);
+        bool rider=choices[i].mode==&position && choices[i].value==1 && (engines[active].slot==8 || engines[active].slot==11 || engines[active].slot==12);
         fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,on ? RGB(80,209,183) : track);
         SetTextColor(dc,on ? RGB(17,21,25) : white);
         DrawTextW(dc,rider ? L"RIDER" : choices[i].caption,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);

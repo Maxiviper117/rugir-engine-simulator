@@ -48,6 +48,7 @@ fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate
 fn junction(weighted: f64, admittance: f64) -> f64 {2.0*weighted/admittance}
 
 struct Acoustics {
+    steps:Vec<AreaStep>,
     mean_flow:Vec<f64>, waves:Vec<WaveState>, prepared:bool, header:Collectors,
     tubes: Vec<Tube>,
     forward: Vec<f64>,
@@ -102,7 +103,7 @@ fn create_acoustics(e: Engine, rate: f64) -> Acoustics {
         }
     }
     let total=tubes.len()
-    Acoustics {mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
+    Acoustics {steps:Vec.filled(2*m,AreaStep {memory:0.0}),mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
         in_f:Vec.filled(total,0.0),in_b:Vec.filled(total,0.0),bank_sum:Vec.filled(m,0.0),bank_adm:move adm,
         far:Vec.filled(m,0.0),radiation_lp:Vec.filled(m,0.0),radiation_dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),
         muffler_coeff:move mufflers,reflect_coeff:move reflections,dc_coeff:lowpass_coeff(45.0,rate),cursor:0}
@@ -126,8 +127,8 @@ fn read_pipes(mut a:Acoustics) {
         let t=a.tubes[i]
         if a.header.active {
             let u=clamp(a.mean_flow[i]*t.admittance*t.speed/(t.cross*t.cross),-0.5*t.speed,0.5*t.speed)
-            a.in_f[i]=propagate_wave(a.forward,at,i,t,u,mut a.waves[2*i])
-            a.in_b[i]=propagate_wave(a.backward,at,i,t,-u,mut a.waves[2*i+1])
+            a.in_f[i]=propagate_wave(a.forward,at,i,t,u,LIVE_RATE,mut a.waves[2*i])
+            a.in_b[i]=propagate_wave(a.backward,at,i,t,-u,LIVE_RATE,mut a.waves[2*i+1])
         } else {
             a.in_f[i]=sample_delay(a.forward,at,i,t)
             a.in_b[i]=sample_delay(a.backward,at,i,t)
@@ -167,8 +168,13 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
     else {for i in 0..m {a.bank_sum[i]=junction(a.bank_sum[i],a.bank_adm[i])}}
     for g in 0..branches {
         let k=a.header.first+g
-        a.header.sum[g]=junction(a.header.sum[g],a.header.adm[g])
-        a.forward[k*SLOTS+at]=a.header.sum[g]-a.in_b[k]
+        let t=a.tubes[k]
+        let x=a.in_b[k]
+        let input=a.header.sum[g]+merge_incident(a.header.secondary[g].source,t,x)
+        let ports=a.header.adm[g]-t.admittance+a.header.secondary[g].source.adm
+        a.header.sum[g]=junction(input,ports)
+        merge_output(mut a.header.secondary[g].source,a.header.sum[g],x)
+        a.forward[k*SLOTS+at]=a.header.sum[g]+a.header.secondary[g].source.jump-x
         a.backward[k*SLOTS+at]=a.bank_sum[a.header.bank[g]]-a.in_f[k]
     }
     for i in 0..n {
@@ -189,8 +195,13 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         let j=n+i
         let b=e.exhaust_banks[i]
         let k=n+m+2*i
-        connect_pair(mut a,j,k,at)
-        connect_pair(mut a,k,k+1,at)
+        if a.header.active {
+            chamber_step_waves(mut a,j,k,2*i,at,detail_rate)
+            chamber_step_waves(mut a,k,k+1,2*i+1,at,detail_rate)
+        } else {
+            connect_pair(mut a,j,k,at)
+            connect_pair(mut a,k,k+1,at)
+        }
         let incident=a.in_f[k+1]
         let mach=if a.header.active {a.header.mach[i]} else {0.0}
         let resp=flow_mouth(mach,incident,a.radiation_lp[i],a.radiation_dc[i],0.5*b.outlet_diameter_m,a.tubes[k+1].speed,detail_rate,b.microphone_distance_m,e.intake.air_temp_k)
@@ -199,6 +210,7 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         a.backward[(k+1)*SLOTS+at]=resp.reflected
         let out=a.bank_sum[i]-a.in_b[j]
         if a.header.active {
+            out+=a.header.merges[i].jump
             // Frequency-dependent catalyst loss and amplitude-dependent
             // dissipation in the hot gas. Neither stage can add energy.
             a.header.catalyst[i]+=a.header.loss[i]*(out-a.header.catalyst[i])

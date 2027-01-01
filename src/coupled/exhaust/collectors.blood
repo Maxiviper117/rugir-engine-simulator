@@ -6,12 +6,29 @@ struct HeaderSpec {
 }
 
 struct Collectors {
+    axes:Vec<MergeAxis>, merges:Vec<Merge>, secondary:Vec<Secondary>,
     mach:Vec<f64>, link:bool, storage:Vec<f64>, history:Vec<f64>, active:bool, first:u64, group:Vec<u64>, bank:Vec<u64>, adm:Vec<f64>, sum:Vec<f64>,
     catalyst:Vec<f64>, loss:Vec<f64>, disturbance:Vec<f64>
 }
 
 fn direct_headers() -> Collectors {
-    Collectors {mach:[],link:false,storage:[],history:[],active:false,first:0,group:[],bank:[],adm:[],sum:[],catalyst:[],loss:[],disturbance:[]}
+    Collectors {axes:[],merges:[],secondary:[],mach:[],link:false,storage:[],history:[],active:false,first:0,group:[],bank:[],adm:[],sum:[],catalyst:[],loss:[],disturbance:[]}
+}
+
+fn branch_axis(ids:Vec<u64>,i:u64,d:f64,length:f64) -> MergeAxis {
+    let count:u64=0
+    let order:u64=0
+    for j in 0..ids.len() {
+        if ids[j]==ids[i] {
+            count+=1
+            if j<i {order+=1}
+        }
+    }
+    merge_axis(order,count,d,length)
+}
+
+fn merge_length(b:Exhaust) -> f64 {
+    if b.collector_volume_l>0.0 {0.001*b.collector_volume_l/area(b.diameter_m)} else {b.diameter_m}
 }
 
 // Secondary groups follow the cylinder array, including uneven firing
@@ -36,6 +53,10 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
     for g in 0..count {
         let j=banks[g]
         let b=e.exhaust_banks[j]
+        let d=0.001*s.diameter_mm
+        a.header.secondary.push(Secondary {axis:branch_axis(banks,g,d,merge_length(b)),
+            feed:no_flow(),hot:0.0,gas:gas_cell(),h:4.0*rg(1.0)*b.gas_temp_k,
+            length:0.001*s.secondary_mm,diameter:d,source:new_merge(82001+7919*g)})
         let t=tube(0.001*s.secondary_mm,0.001*s.diameter_mm,b.gas_temp_k,b.attenuation_per_m,LIVE_RATE,e.intake.ambient_pa)
         a.header.bank.push(j)
         a.header.adm.push(t.admittance)
@@ -51,6 +72,7 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
     for i in 0..n {
         let g=s.groups[i]
         a.header.group.push(g)
+        a.header.axes[i]=branch_axis(s.groups,i,e.cylinders[i].primary_end_diameter_m,0.001*s.diameter_mm)
         a.header.adm[g]+=a.tubes[n+3*m+3*i+2].admittance
     }
     a.forward=Vec.filled(a.tubes.len()*SLOTS,0.0)
@@ -60,11 +82,17 @@ fn fit_header(mut a:Acoustics,e:Engine,s:HeaderSpec) -> bool {
 
 fn setup_pipes(e:Engine) -> Acoustics {
     let a=create_acoustics(e,LIVE_RATE)
-    a.waves=Vec.filled(2*a.tubes.len(),quiet_wave())
+    for i in 0..(2*a.tubes.len()) {a.waves.push(quiet_wave())}
     a.header.active=true
     a.header.disturbance=Vec.filled(e.cylinders.len(),0.0)
+    let ids:Vec<u64>=[]
+    for i in 0..e.cylinders.len() {ids.push(e.cylinders[i].bank)}
+    for i in 0..ids.len() {
+        a.header.axes.push(branch_axis(ids,i,e.cylinders[i].primary_end_diameter_m,merge_length(e.exhaust_banks[ids[i]])))
+    }
     for j in 0..e.exhaust_banks.len() {
         let b=e.exhaust_banks[j]
+        a.header.merges.push(new_merge(57001+7919*j))
         a.header.mach.push(0.0)
         a.header.storage.push(0.0)
         a.header.history.push(0.0)
@@ -115,19 +143,26 @@ fn hot_junctions(e:Engine,mut a:Acoustics) {
 }
 
 fn scatter_banks(mut a:Acoustics) {
+    let n=a.header.axes.len()
     for i in 0..a.bank_sum.len() {
         let y=a.header.storage[i]
-        a.bank_sum[i]=(2.0*a.bank_sum[i]+y*a.header.history[i])/(a.bank_adm[i]+y)
+        let t=a.tubes[n+i]
+        let inlet=a.bank_sum[i]+merge_incident(a.header.merges[i],t,a.in_b[n+i])
+        let ports=a.bank_adm[i]-t.admittance+a.header.merges[i].adm
+        a.bank_sum[i]=(2.0*inlet+y*a.header.history[i])/(ports+y)
     }
     if a.header.link && a.bank_sum.len()==2 {
         // A resistive balance tube with the two bank impedances in series.
-        let l=a.bank_adm[0]+a.header.storage[0]
-        let r=a.bank_adm[1]+a.header.storage[1]
+        let l=a.bank_adm[0]+a.header.storage[0]+a.header.merges[0].adm-a.tubes[n].admittance
+        let r=a.bank_adm[1]+a.header.storage[1]+a.header.merges[1].adm-a.tubes[n+1].admittance
         let flow=(a.bank_sum[0]-a.bank_sum[1])/(1.0/l+1.0/r+1.0/a.bank_adm[0]+1.0/a.bank_adm[1])
         a.bank_sum[0]-=flow/l
         a.bank_sum[1]+=flow/r
     }
-    for i in 0..a.bank_sum.len() {a.header.history[i]=2.0*a.bank_sum[i]-a.header.history[i]}
+    for i in 0..a.bank_sum.len() {
+        a.header.history[i]=2.0*a.bank_sum[i]-a.header.history[i]
+        merge_output(mut a.header.merges[i],a.bank_sum[i],a.in_b[n+i])
+    }
 }
 
 test "collector compliance releases stored energy without gain" {
@@ -135,6 +170,7 @@ test "collector compliance releases stored energy without gain" {
         let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
         let a=setup_pipes(e)
         hot_junctions(e,mut a)
+        excite_merge(mut a.header.merges[0],no_flow(),a.tubes[e.cylinders.len()])
         let energy=0.0
         let y=a.bank_adm[0]
         for i in 0..4096 {

@@ -1,0 +1,151 @@
+namespace rugir.coupled
+
+// Inlet axes on a symmetric cone. With no measured port coordinates,
+// approximate a ring of touching pipes over the equivalent merge length.
+@derive(Copy)
+struct MergeAxis {x:f64, y:f64, z:f64}
+
+// Measured directions are optional. Angles are relative to each local
+// outlet axis, in cylinder order and then in secondary group order.
+@derive(std.Json)
+struct MergeGeometry {engine:str, tilt_deg:Vec<f64>, azimuth_deg:Vec<f64>}
+
+fn apply_merge_geometry(mut h:Collectors,s:MergeGeometry) -> bool {
+    let count=h.axes.len()+h.secondary.len()
+    if s.tilt_deg.len()!=count || s.azimuth_deg.len()!=count {return false}
+    for i in 0..count {
+        if !bounded(s.tilt_deg[i],0.0,90.0) || !bounded(s.azimuth_deg[i],-360.0,360.0) {return false}
+    }
+    for i in 0..count {
+        let tilt=s.tilt_deg[i]*PI/180.0
+        let azimuth=s.azimuth_deg[i]*PI/180.0
+        let a=MergeAxis {x:std.f64.cos(tilt),y:std.f64.sin(tilt)*std.f64.cos(azimuth),
+            z:std.f64.sin(tilt)*std.f64.sin(azimuth)}
+        if i<h.axes.len() {h.axes[i]=a}
+        else {h.secondary[i-h.axes.len()].axis=a}
+    }
+    true
+}
+
+fn merge_axis(i:u64,count:u64,d:f64,length:f64) -> MergeAxis {
+    if count<=1 {return MergeAxis {x:1.0,y:0.0,z:0.0}}
+    let radius=0.5*d/std.f64.sin(PI/count.to_f64())
+    let norm=std.f64.sqrt(length*length+radius*radius)
+    let phase=2.0*PI*i.to_f64()/count.to_f64()
+    MergeAxis {x:length/norm,y:radius*std.f64.cos(phase)/norm,z:radius*std.f64.sin(phase)/norm}
+}
+
+fn merge_stream(mut f:Inflow,a:MergeAxis,mass:f64,k:f64,u:f64) {
+    if mass<=0.0 {return}
+    // Weighted variance update. Avoid subtracting two nearly equal
+    // kinetic energies when a single inlet dominates a pulse.
+    let w=mass/(mass+f.mass)
+    let x=u*a.x-f.axial
+    let y=u*a.y-f.lateral
+    let z=u*a.z-f.vertical
+    f.lost+=0.5*f.mass*w*(x*x+y*y+z*z)
+    f.axial+=w*x
+    f.lateral+=w*y
+    f.vertical+=w*z
+    f.mass+=mass
+    f.energy+=mass*k
+}
+
+// Compact series source between the common pressure node and its outlet.
+// The pressure jump is drive - resistance * outward acoustic volume flow.
+struct Merge {
+    mixing_resistance:f64,
+    eddies:Eddy, hydro:f64, drive:f64, resistance:f64, available:f64,
+    work:f64, heat:f64, jump:f64, adm:f64
+}
+
+fn new_merge(seed:u64) -> Merge {
+    Merge {mixing_resistance:0.0,eddies:eddy(seed),hydro:0.0,drive:0.0,resistance:0.0,available:0.0,
+        work:0.0,heat:0.0,jump:0.0,adm:0.0}
+}
+
+fn excite_merge(mut m:Merge,f:Inflow,t:Tube) {
+    m.drive=0.0
+    m.hydro=0.0
+    m.available=mixing_loss(f)*LIVE_RATE
+    let rho=t.cross/(t.admittance*t.speed)
+    let q=f.mass*LIVE_RATE/rho
+    let drop=if q>0.0 {m.available/q} else {0.0}
+    let d=std.f64.sqrt(4.0*t.cross/PI)
+    // A one-diameter mixing region exchanges q dt of gas per step.
+    // Integrate V dR/dt = q (2 drop/q - R) implicitly. This retains the
+    // steady differential resistance without dividing by a vanishing
+    // flow a second time or switching the load off between pulses.
+    let capacity=t.cross*d*LIVE_RATE
+    let temp=t.speed*t.speed/(rg(1.0)*(4.0/3.0))
+    // Laminar momentum diffusion in a round pipe relaxes stagnant gas.
+    // Keep any downstream turbine load out of the stored mixing state.
+    let diffusion=32.0*viscosity(temp)/(rho*d*d)
+    m.mixing_resistance=(capacity*m.mixing_resistance+2.0*drop)/(capacity+q+t.cross*d*diffusion)
+    m.resistance=m.mixing_resistance
+    m.adm=t.admittance/(1.0+t.admittance*m.resistance)
+    if m.available<=0.0 {return}
+    let slip=std.f64.sqrt(2.0*drop/rho)
+    let kinetic=(f.energy+m.available/LIVE_RATE)/f.mass
+    // Differentiate rho*slip^2/2 and average force over the opening.
+    // Integral length 0.07 D as in bulk transport, smaller patches for
+    // the shorter wavelengths. Local pressure is diagnostic only.
+    let v=eddy_bands(mut m.eddies,slip,d,kinetic,0.07)
+    m.hydro=rho*slip*m.eddies.local
+    let force=rho*slip*v*t.cross
+    // Max net work at any load is drive^2/(4R). Bound that by the
+    // actual kinetic energy lost per second, even for an extreme sample.
+    let limit=2.0*std.f64.sqrt(m.resistance*m.available)
+    m.drive=clamp(force/t.cross,-limit,limit)
+}
+
+// Norton correction to the sum of incident flows (before multiplying by 2).
+fn merge_incident(m:Merge,t:Tube,incoming:f64) -> f64 {
+    (m.adm-t.admittance)*incoming-0.5*m.adm*m.drive
+}
+
+fn merge_output(mut m:Merge,node:f64,incoming:f64) {
+    let q=m.adm*(node+m.drive-2.0*incoming)
+    m.jump=m.drive-m.resistance*q
+    m.work=m.drive*q
+    m.heat=m.resistance*q*q
+}
+
+// Remove net exported wave energy from the mixing budget. Acoustic
+// absorption is dissipated, never recirculated as stochastic excitation.
+fn remaining_loss(m:Merge) -> f64 {
+    std.num.max(0.0,m.available-std.num.max(0.0,m.work-m.heat))/LIVE_RATE
+}
+
+struct Secondary {
+    axis:MergeAxis, feed:Inflow, hot:f64, gas:GasCell, h:f64,
+    length:f64, diameter:f64, source:Merge
+}
+
+fn feed_primary(mut motor:LiveEngine,i:u64,out:Parcel,c:Cylinder) {
+    let bank=c.bank
+    let axis=motor.pipes.header.axes[i]
+    let ratio=c.primary_diameter_m/c.primary_end_diameter_m
+    let u=out.u*ratio*ratio
+    if motor.pipes.header.bank.len()==0 {
+        merge_stream(mut motor.banks[bank].feed,axis,out.mass,out.k,u)
+        motor.banks[bank].hot_flux+=out.mass*out.h
+    } else {
+        let g=motor.pipes.header.group[i]
+        merge_stream(mut motor.pipes.header.secondary[g].feed,axis,out.mass,out.k,u)
+        motor.pipes.header.secondary[g].hot+=out.mass*out.h
+    }
+}
+
+// A finite-volume secondary carries bulk mass and turbulence alongside
+// the existing bidirectional pressure waves. Outflow feeds the next step.
+fn secondary_out(mut s:Secondary,t:Tube,temp:f64) -> Parcel {
+    let f=s.feed
+    let rho=t.cross/(t.admittance*t.speed)
+    let out=discharge(mut s.gas,f.mass,rho,t.cross*s.length,t.cross,t.speed)
+    s.h+=(s.hot-f.mass*s.h)/(s.gas.mass+out)
+    transport(mut s.gas,f.mass,out,f.energy+remaining_loss(s.source),s.diameter,rho,temp)
+    s.feed=no_flow()
+    s.hot=0.0
+    Parcel {mass:out,h:s.h,u:s.gas.speed,burnt:1.0,k:s.gas.k}
+}

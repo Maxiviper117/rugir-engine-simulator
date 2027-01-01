@@ -25,7 +25,7 @@ fn listen_at(line:Vec<f64>, at:u64, tap:MicTap) -> f64 {
 
 struct LiveBank {
     radial:DuctMode,dipole:DuctMode,
-    layer:ShearLayer, merging:Eddy, collector_pa:f64, edge_pa:f64, entropy_pa:f64,
+    layer:ShearLayer, edge_pa:f64, entropy_pa:f64,
     hot_flux:f64, inlet_temp:f64, feed:Inflow, pocket:GasCell, collector_gas:GasCell, chamber_gas:GasCell, pipe_gas:GasCell,
     shear:Eddy, plume:Vec<JetZone>, chamber_in:f64, pipe_in:f64, chamber:f64, temperature:f64,
     acoustic_u:f64, bypass:f64, filtered:f64, cutoff:f64,
@@ -35,8 +35,8 @@ struct LiveBank {
 fn create_bank(b:Exhaust, air:f64,index:u64) -> LiveBank {
     let c=snd(b.gas_temp_k,1.0)
     LiveBank {radial:chamber_mode(3.83171,b,c),
-        dipole:chamber_mode(1.84118,b,c),layer:shear_layer(b.gas_temp_k),merging:eddy(57001+7919*index),
-        collector_pa:0.0,edge_pa:0.0,entropy_pa:0.0,hot_flux:0.0,inlet_temp:b.gas_temp_k,feed:no_flow(),pocket:gas_cell(),collector_gas:gas_cell(),chamber_gas:gas_cell(),pipe_gas:gas_cell(),shear:eddy(31013+7919*index),plume:free_jet(13007+7919*index),chamber_in:0.0,pipe_in:0.0,chamber:b.gas_temp_k,temperature:b.gas_temp_k,acoustic_u:0.0,bypass:0.0,filtered:0.0,
+        dipole:chamber_mode(1.84118,b,c),layer:shear_layer(b.gas_temp_k),
+        edge_pa:0.0,entropy_pa:0.0,hot_flux:0.0,inlet_temp:b.gas_temp_k,feed:no_flow(),pocket:gas_cell(),collector_gas:gas_cell(),chamber_gas:gas_cell(),pipe_gas:gas_cell(),shear:eddy(31013+7919*index),plume:free_jet(13007+7919*index),chamber_in:0.0,pipe_in:0.0,chamber:b.gas_temp_k,temperature:b.gas_temp_k,acoustic_u:0.0,bypass:0.0,filtered:0.0,
         cutoff:lowpass_coeff(std.num.min(1600.0,b.muffler_cutoff_hz),LIVE_RATE),
         path:Vec.filled(SLOTS,0.0),left:mic_tap(b,-0.09,air),right:mic_tap(b,0.09,air)}
 }
@@ -58,6 +58,17 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
     let at=motor.pipes.cursor
     // Reuse the individual pipe outputs, ignoring the offline stereo fold.
     motor.pipes.header.link=motor.crossover
+    for i in 0..motor.banks.len() {
+        excite_merge(mut motor.pipes.header.merges[i],motor.banks[i].feed,motor.pipes.tubes[e.cylinders.len()+i])
+        if motor.turbo.spec.enabled {
+            turbine_load(mut motor.pipes.header.merges[i],motor.pipes.tubes[e.cylinders.len()+i],motor.turbo)
+        }
+    }
+    for g in 0..motor.pipes.header.bank.len() {
+        let t=motor.pipes.tubes[motor.pipes.header.first+g]
+        let f=motor.pipes.header.secondary[g].feed
+        excite_merge(mut motor.pipes.header.secondary[g].source,f,t)
+    }
     let _mix=advance_waveguide(e,mut motor.pipes,motor.sources,LIVE_RATE)
     let r=motor.shaft
     let speed=r.rpm/e.redline_rpm
@@ -77,13 +88,12 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
         motor.banks[i].acoustic_u+=(velocity-motor.banks[i].acoustic_u)/(0.05*LIVE_RATE)
         let du=velocity-motor.banks[i].acoustic_u
         let noise=flow_sound(mut motor.banks[i],e.exhaust_banks[i],e.intake.ambient_pa,
-            motor.pipes.tubes[n+i].speed,tube.speed,du)
+            motor.pipes.tubes[n+i].speed,tube.speed,du,remaining_loss(motor.pipes.header.merges[i]))
         // Freeze the transported base flow over the next acoustic step.
         motor.pipes.header.mach[i]=clamp(motor.banks[i].pipe_gas.speed/motor.pipes.tubes[exit].speed,0.0,1.0)
         // The expansion source must propagate through the muffler and
         // tailpipe before the existing radiation boundary can emit it.
         motor.pipes.forward[(exit-1)*SLOTS+at]+=noise.0
-        motor.pipes.forward[(n+i)*SLOTS+at]+=motor.banks[i].collector_pa
         let modes=transverse(mut motor.banks[i],e.exhaust_banks[i],motor.pipes.in_f[n+i],noise.0,at)
         motor.pipes.forward[exit*SLOTS+at]+=modes+motor.banks[i].edge_pa+motor.banks[i].entropy_pa
         motor.stage.field.outlets[i]=sample
@@ -93,7 +103,7 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
         if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {
             let count=motor.banks.len()
             let j=8*n+7*i
-            detect(mut motor.stats,j,motor.banks[i].collector_pa)
+            detect(mut motor.stats,j,motor.pipes.header.merges[i].drive)
             detect(mut motor.stats,j+1,noise.0)
             detect(mut motor.stats,j+2,noise.1/0.009)
             detect(mut motor.stats,j+3,motor.banks[i].entropy_pa)
@@ -119,11 +129,25 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
             detect(mut motor.stats,power+1,wave_power(motor.pipes,exit-1,at))
             detect(mut motor.stats,power+2,motor.pipes.far[i])
             detect(mut motor.stats,power+3,h*h*tube.admittance*snd(e.intake.air_temp_k,0.0)/tube.speed)
+            detect_merge(mut motor.stats,9*n+18*count+6*i,motor.pipes.header.merges[i])
         }
         motor.banks[i].path[at]=sample
         let b=motor.banks[i]
         left+=listen_at(b.path,at,b.left)
         right+=listen_at(b.path,at,b.right)
+    }
+    for g in 0..motor.pipes.header.bank.len() {
+        let i=motor.pipes.header.bank[g]
+        let t=motor.pipes.tubes[motor.pipes.header.first+g]
+        let s=secondary_out(mut motor.pipes.header.secondary[g],t,motor.banks[i].inlet_temp)
+        if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {
+            detect_merge(mut motor.stats,9*e.cylinders.len()+24*motor.banks.len()+6*g,motor.pipes.header.secondary[g].source)
+        }
+        merge_stream(mut motor.banks[i].feed,motor.pipes.header.secondary[g].axis,s.mass,s.k,s.u)
+        motor.banks[i].hot_flux+=s.mass*s.h
+    }
+    if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {
+        detect_pipes(mut motor.stats,motor.pipes,at)
     }
     (left,right)
 }
@@ -160,7 +184,7 @@ test "live V12 exhaust impulse stays in its bank unless the crossover is enabled
     }
 }
 
-fn flow_sound(mut bank:LiveBank,b:Exhaust,p:f64,header_c:f64,c:f64,du:f64) -> (f64,f64) {
+fn flow_sound(mut bank:LiveBank,b:Exhaust,p:f64,header_c:f64,c:f64,du:f64,loss:f64) -> (f64,f64) {
     let f=bank.feed
     bank.feed=no_flow()
     let cross=area(b.diameter_m)
@@ -171,7 +195,7 @@ fn flow_sound(mut bank:LiveBank,b:Exhaust,p:f64,header_c:f64,c:f64,du:f64) -> (f
     let header_rho=p/(rg(1.0)*bank.inlet_temp)
     let upstream=discharge(mut bank.collector_gas,f.mass,header_rho,
         0.001*b.collector_volume_l+b.start_m*cross,cross,header_c)
-    transport(mut bank.collector_gas,f.mass,upstream,f.energy+mixing_loss(f),
+    transport(mut bank.collector_gas,f.mass,upstream,f.energy+loss,
         b.diameter_m,header_rho,bank.inlet_temp)
     // Borda-Carnot expansion loss per unit mass = (U1-U2)^2/2.
     let shear=bank.collector_gas.speed*(1.0-cross/chamber)
@@ -216,7 +240,7 @@ test "a pressure impulse alone cannot supply gas or turbulence to an exhaust ban
         for i in 0..motor.banks.len() {
             assert motor.banks[i].collector_gas.speed==0.0 && motor.banks[i].pipe_gas.k==0.0
         }
-        collect(mut motor.banks[0].feed,0.00005,12.0,80.0)
+        merge_stream(mut motor.banks[0].feed,motor.pipes.header.axes[0],0.00005,12.0,80.0)
         for j in 0..600 {let _pair=live_exhaust(e,mut motor)}
         assert motor.banks[0].pipe_gas.k>0.0 && motor.banks[0].plume[2].speed>0.0
         assert motor.banks[1].plume[0].speed==0.0 && motor.banks[1].pipe_gas.k==0.0

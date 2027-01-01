@@ -1,0 +1,137 @@
+namespace rugir.coupled
+
+test "measured port directions apply atomically to primary and secondary junctions" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let a=setup_pipes(e)
+        assert fit_header(mut a,e,HeaderSpec {engine:"i4",groups:[0,1,0,1],secondary_mm:340.0,diameter_mm:46.0})
+        let p=MergeGeometry {engine:"i4",tilt_deg:[0.0,0.0,0.0,0.0,30.0,91.0],
+            azimuth_deg:[0.0,0.0,0.0,0.0,90.0,-90.0]}
+        let before=a.header.axes[0].x
+        assert !apply_merge_geometry(mut a.header,p)
+        assert a.header.axes[0].x==before && before<1.0
+        p.tilt_deg[5]=30.0
+        assert apply_merge_geometry(mut a.header,p)
+        assert a.header.axes[0].x==1.0
+        assert std.f64.abs(a.header.secondary[0].axis.z-0.5)<1e-12
+        assert std.f64.abs(a.header.secondary[1].axis.z+0.5)<1e-12
+    }
+}
+
+test "equal parallel streams release no mixing energy even with incoming turbulence" {
+    let t=tube(0.3,0.05,700.0,0.0,LIVE_RATE,101325.0)
+    let m=new_merge(5)
+    let f=no_flow()
+    let axis=MergeAxis {x:1.0,y:0.0,z:0.0}
+    merge_stream(mut f,axis,0.000001,160.0,85.0)
+    merge_stream(mut f,axis,0.000002,240.0,85.0)
+    excite_merge(mut m,f,t)
+    merge_output(mut m,1900.0,-80.0)
+    assert m.available==0.0 && m.drive==0.0 && m.jump==0.0
+    assert m.adm==t.admittance && m.heat==0.0
+}
+
+test "two inclined streams lose only their relative kinetic energy" {
+    let f=no_flow()
+    let g=no_flow()
+    for i in 0..2 {
+        // 45 degrees to the outlet, opposing transverse velocities.
+        merge_stream(mut f,merge_axis(i,2,0.04,0.02),0.5,0.0,10.0)
+        merge_stream(mut g,merge_axis(1-i,2,0.04,0.20),0.5,0.0,10.0)
+    }
+    assert std.f64.abs(mixing_loss(f)-25.0)<1e-12
+    assert mixing_loss(g)>0.0 && mixing_loss(g)<mixing_loss(f)
+}
+
+test "series source drives equal ducts in opposite phase and responds to incident waves" {
+    let t=tube(0.2,0.05,800.0,0.0,LIVE_RATE,101325.0)
+    let m=new_merge(7)
+    excite_merge(mut m,no_flow(),t)
+    m.drive=60.0
+    let node=junction(merge_incident(m,t,0.0),2.0*t.admittance)
+    merge_output(mut m,node,0.0)
+    assert std.f64.abs(node+30.0)<1e-10
+    assert std.f64.abs(node+m.jump-30.0)<1e-10
+    assert std.f64.abs(m.work-1800.0*t.admittance)<1e-12
+    merge_output(mut m,node,40.0)
+    assert m.work<0.0
+}
+
+test "merge wave flux balances source work and resistance through a firing pulse" {
+    let t=tube(0.24,0.051,800.0,0.0,LIVE_RATE,101325.0)
+    let m=new_merge(57001)
+    let up=1.4*t.admittance
+    let local=0.0
+    let drive=0.0
+    let absorbed=0.0
+    for i in 0..4096 {
+        let phase=i.to_f64()*2.0*PI/160.0
+        let f=no_flow()
+        if i<4000 {
+            let axis=MergeAxis {x:1.0,y:0.0,z:0.0}
+            merge_stream(mut f,axis,0.000002,400.0,85.0+40.0*std.f64.sin(phase))
+            merge_stream(mut f,axis,0.000001,100.0,32.0)
+        }
+        excite_merge(mut m,f,t)
+        let a=1300.0*std.f64.sin(phase)
+        let b=600.0*std.f64.cos(phase)
+        let p=junction(up*a+t.admittance*b+merge_incident(m,t,b),up+m.adm)
+        merge_output(mut m,p,b)
+        let left=p-a
+        let right=p+m.jump-b
+        let flux=up*(left*left-a*a)+t.admittance*(right*right-b*b)
+        assert std.f64.abs(flux-(m.work-m.heat))<1e-9
+        assert flux<=m.available+1e-9 && m.heat>=0.0
+        assert std.f64.abs(remaining_loss(m)*LIVE_RATE+std.num.max(flux,0.0)-m.available)<1e-9
+        if i>=4000 {
+            assert m.drive==0.0 && m.available==0.0 && m.work==0.0
+            assert m.resistance>0.0 && flux<=1e-9
+        }
+        local+=m.hydro*m.hydro
+        drive+=m.drive*m.drive
+        absorbed+=m.heat
+    }
+    assert local>drive && drive>0.0 && absorbed>0.0
+}
+
+test "merge impedance builds over residence time and excludes downstream loads" {
+    let t=tube(0.2,0.05,700.0,0.0,LIVE_RATE,101325.0)
+    let m=new_merge(13)
+    let f=no_flow()
+    for i in 0..2 {merge_stream(mut f,merge_axis(i,2,0.04,0.02),0.000001,0.0,50.0)}
+    let rho=t.cross/(t.admittance*t.speed)
+    let q=f.mass*LIVE_RATE/rho
+    let steady=2.0*mixing_loss(f)*LIVE_RATE/(q*q)
+    excite_merge(mut m,f,t)
+    assert m.resistance>0.0 && m.resistance<0.1*steady
+    for i in 0..2048 {excite_merge(mut m,f,t)}
+    assert bounded(m.resistance,0.99*steady,steady)
+    let before=m.resistance
+    m.resistance+=100.0*steady
+    excite_merge(mut m,no_flow(),t)
+    assert m.resistance<before && m.resistance>0.99*before
+    assert m.drive==0.0 && m.available==0.0
+}
+
+test "grouped headers retain mass in the secondary until it discharges" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let motor=start_live(e,.Standard)
+        assert fit_header(mut motor.pipes,e,HeaderSpec {engine:"i4",groups:[0,1,0,1],secondary_mm:340.0,diameter_mm:46.0})
+        let f=Parcel {mass:0.00001,h:800000.0,u:60.0,burnt:1.0,k:100.0}
+        feed_primary(mut motor,0,f,e.cylinders[0])
+        feed_primary(mut motor,2,f,e.cylinders[2])
+        assert motor.banks[0].feed.mass==0.0
+        let total=0.0
+        for i in 0..256 {
+            let _pair=live_exhaust(e,mut motor)
+            total+=motor.banks[0].feed.mass
+            assert motor.pipes.header.secondary[1].gas.excess==0.0
+            if i==0 {
+                assert motor.pipes.header.secondary[0].source.available>0.0
+                assert total>0.0 && total<2.0*f.mass
+            }
+        }
+        assert std.f64.abs(total+motor.pipes.header.secondary[0].gas.excess-2.0*f.mass)<1e-14
+    }
+}

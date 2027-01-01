@@ -1,5 +1,7 @@
 # How exhaust collector turbulence reaches the listener
 
+This report describes the original collector. See [implementation and validation](2027-01-01-merge-results.md) for the subsequent model.
+
 **Research date** — 2027-01-01. Literature review following the [V12 source isolation](2027-01-01-v12-flyby.md). Years beside papers are publication years.
 
 ## Where the model makes an assumption

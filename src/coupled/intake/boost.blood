@@ -1,0 +1,35 @@
+namespace rugir.coupled
+
+// Reuse the shaft energy balance from the original offline renderer.
+// Compressor diameter is the K27 exducer. Wheel inertia, flow areas,
+// efficiencies and the gate setting are estimates, not a measured map.
+struct Boost {
+    spec:rugir.Turbo, shaft:rugir.TurboState, exhaust:f64, inlet:f64
+}
+
+fn boost_system(v:Vehicle) -> Boost {
+    let t=rugir.Turbo {enabled:v==.S1e2,count:1,inertia_kg_m2:0.000095,
+        compressor_radius_m:0.0435,compressor_efficiency:0.72,turbine_efficiency:0.70,
+        turbine_throat_m2:0.00055,wastegate_area_m2:0.00065,max_shaft_rpm:125000.0,
+        max_boost_pa:150000.0,drag_w_at_max:900.0,blade_count:6,whistle_gain:0.000012}
+    Boost {spec:t,shaft:rugir.initial_turbo(t),exhaust:0.0,inlet:0.0}
+}
+
+// The wheels see mean flow over the exhaust and charge volumes. Raw
+// signed pressure excursions remain in the pipes. Preserve rotor energy
+// during a shift even when the compressor bypass opens.
+fn spool(mut b:Boost,exhaust:f64,inlet:f64,plate:f64,ambient:f64,temp:f64) {
+    let a=1.0/(1.0+0.012*LIVE_RATE)
+    b.exhaust+=a*(exhaust-b.exhaust)
+    b.inlet+=a*(inlet-b.inlet)
+    b.shaft=rugir.turbo_step(b.spec,b.shaft,b.exhaust,b.inlet,plate,ambient,temp,1.0/LIVE_RATE)
+}
+
+// Single-scroll turbine and gate in parallel. Linearise the combined
+// quadratic drop at the current operating point, before wave scattering.
+fn turbine_load(mut m:Merge,t:Tube,b:Boost) {
+    if b.exhaust<=0.0 {return}
+    let rho=t.cross/(t.admittance*t.speed)
+    m.resistance+=2.0*b.shaft.backpressure*rho/b.exhaust
+    m.adm=t.admittance/(1.0+t.admittance*m.resistance)
+}

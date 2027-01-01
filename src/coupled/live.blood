@@ -31,6 +31,7 @@ struct Rev {
 fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,firing:1.0,angle:0.0} }
 
 struct LiveEngine {
+    turbo:Boost,
     stats:CycleStats, panel:Instruments, parts:Hardware, cams:Breathing, unit:PowerUnit, stage:Stage, master:Master, cycle:LiveCycle, cabin:Cabin, line:Driveline, whine:GearWhine, road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
     swept:f64, rng:Vec<u64>,
     chambers:Vec<Chamber>, primaries:Vec<AxialCell>, jets:Vec<Eddy>, travel:Vec<Tube>, banks:Vec<LiveBank>, crossover:bool, manifold:f64,
@@ -80,7 +81,7 @@ fn tuned_live(e:Engine,vehicle:Vehicle,v:Voice) -> LiveEngine {
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),
-        swept:swept,rng:move rng,dc:0.0,
+        turbo:boost_system(vehicle),swept:swept,rng:move rng,dc:0.0,
         inlet:move inlet}
 }
 
@@ -129,6 +130,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             let fraction=demand*motor.inlet.rho/capacity
             intake.idle_area_fraction=clamp(fraction,intake.idle_area_fraction,1.0)
         }
+        motor.inlet.boost=motor.turbo.shaft.boost
         fill_intake(mut motor.inlet,r,intake)
         let density=clamp((motor.inlet.pressure-0.2)/0.8,0.0,1.0)
         motor.manifold+=0.00055*(0.63*r.plate+0.37*density-motor.manifold)
@@ -155,7 +157,9 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
                 let scatter=e.combustion.cycle_variation*(1.5+3.5*idle_weight+overrun)
                 // Separate idle and load-dependent acoustic enrichment
                 // from the portion doing useful expansion work.
-                let demand=r.plate*(0.84+0.16*motor.inlet.pressure)
+                // Boost already increases trapped air in the valve solve.
+                let map=if motor.turbo.spec.enabled {std.num.min(1.0,motor.inlet.pressure)} else {motor.inlet.pressure}
+                let demand=r.plate*(0.84+0.16*map)
                 motor.unit.share[i]=if motor.unit.start.state==.Crank {3.8} else {demand*(1.0-0.045*cold)}
                 let filling=if motor.cams.individual {clamp(motor.cams.ports[i]/motor.inlet.pressure,0.72,1.04)} else {1.0}
                 let trapped=power*port_fill(mut motor.inlet,i)*motor.cams.ve*filling*motor.cams.correction[i]
@@ -194,7 +198,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             let ai=lift*area(0.001*e.intake_valve.diameter_mm)*e.intake_valve.count.to_f64()
             let local=local_port(mut motor.cams,i,lift,r.plate,motor.inlet.pressure)
             let mean=motor.pipes.mean_flow[i]
-            let base=ambient+bank.backpressure_pa*load-port.speed*mean/port.cross
+            let base=ambient+bank.backpressure_pa*load-port.speed*mean/port.cross+motor.turbo.shaft.backpressure
             // Limit rarefaction once on the incident characteristic. Both
             // the nozzle and outgoing wave must see the same bounded value.
             let returning=std.num.max(0.5*(0.1*ambient-base),motor.pipes.in_b[i])
@@ -255,8 +259,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             }
             let out=advect_primary(mut motor.primaries,i,c,feed,port.speed,mdot<0.0)
             if mdot>=0.0 {
-                collect(mut motor.banks[c.bank].feed,out.mass,out.k,out.u)
-                motor.banks[c.bank].hot_flux+=out.mass*out.h
+                feed_primary(mut motor,i,out,c)
             }
             let speed=motor.primaries[i*AXIAL].gas.speed
             let kinetic=motor.primaries[i*AXIAL].gas.k
@@ -293,6 +296,12 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         twist_train(mut motor.cycle.torsion,torque)
         flex_crank(mut motor.cycle,torque,e.crankshaft.inertia_kg_m2)
         let cam=cam_drive(mut motor.parts,motor.inlet.spring+exhaust_spring,r.angle,delta)
+        if motor.turbo.spec.enabled {
+            let mass=0.0
+            for j in 0..motor.banks.len() {mass+=motor.banks[j].feed.mass}
+            spool(mut motor.turbo,mass*LIVE_RATE,motor.inlet.throat*motor.inlet.rho,
+                r.plate,e.intake.ambient_pa,motor.banks[0].inlet_temp)
+        }
         let stereo=live_exhaust(e,mut motor)
         // Split out the slowly varying volume demand already used in filling.
         motor.dc+=(breath-motor.dc)/(0.05*LIVE_RATE)
@@ -306,6 +315,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         let structure=case_sound(mut motor.parts,motor.road,cold,impact,torque+motor.cycle.torsion.reaction)
         let mechanical=starter+spin*(0.00010*tick+cam+structure)*motor.inlet.voice.mechanical
         let air=induction_sound(mut motor.inlet,breath-motor.dc)
+        if motor.turbo.spec.enabled {air+=rugir.turbo_audio(motor.turbo.spec,mut motor.turbo.shaft,LIVE_RATE)}
         if motor.stage.field.running {
             let dry=air+0.5*(stereo.0+stereo.1)
             if motor.stats.trace.len()>0 {

@@ -16,9 +16,14 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 }
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
-    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo","s1000r","s1000rr"]
+    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo","s1000r","s1000rr","s1e2"]
     let config=std.sys.Fs.read_text("examples/live/collectors.json") ?? "[]"
     let headers=std.json.decode<Vec<HeaderSpec>>(config) ?? []
+    let angles=std.sys.Fs.read_text("examples/live/merge-geometry.json") ?? "[]"
+    let geometry=std.json.decode<Vec<MergeGeometry>>(angles) ?? {
+        std.sys.Stdio.eprintln("Ignoring malformed examples/live/merge-geometry.json")
+        []
+    }
     let data=std.sys.Fs.read_text("examples/live/radiation.json") ?? "[]"
     let profiles=std.json.decode<Vec<Radiation>>(data) ?? {
         std.sys.Stdio.eprintln("Ignoring malformed examples/live/radiation.json")
@@ -56,7 +61,7 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         }
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
             else if name=="p60" {.Gtr} else if name=="mt10" {.Mt10}
-            else if name=="s1000rr" {.S1000rr} else if name=="s1000r" {.S1000r} else if name=="gallardo" {.Gallardo} else {.Standard}
+            else if name=="s1e2" {.S1e2} else if name=="s1000rr" {.S1000rr} else if name=="s1000r" {.S1000r} else if name=="gallardo" {.Gallardo} else {.Standard}
         let motor=if custom {start_live(e,vehicle)} else {tuned_live(e,vehicle,voice_for(name))}
         if custom {motor.stage.ear.engine=1.1}
         let key=if custom {"custom:${e.name}"} else {name}
@@ -68,6 +73,13 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
             break
         }
         install_headers(mut motor,e,name,headers)
+        for j in 0..geometry.len() {
+            if geometry[j].engine!=key {continue}
+            if !apply_merge_geometry(mut motor.pipes.header,geometry[j]) {
+                std.sys.Stdio.eprintln("Ignoring invalid merge directions for $key")
+            }
+            break
+        }
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
         engines.push(move e)
@@ -142,6 +154,10 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].unit.indicated=0.0
     s.motors[next].unit.brake=0.0
     s.motors[next].unit.instant=0.0
+    if s.motors[next].turbo.spec.enabled {
+        s.motors[next].turbo=boost_system(d.vehicle)
+        s.motors[next].inlet.pressure=std.num.min(1.0,s.motors[next].inlet.pressure)
+    }
     for i in 0..s.motors[next].unit.share.len() {s.motors[next].unit.share[i]=0.0}
     s.motors[next].cycle.firing_error=0.0
     s.motors[next].cycle.restart=0.0
@@ -309,7 +325,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
-        assert s.engines.len()==11 && s.active==4
+        assert s.engines.len()==12 && s.active==4
         assert !s.motors[0].crossover && s.motors[3].road.vehicle==.Lfa && s.motors[4].crossover
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         s.motors[4].road.velocity=24.0
@@ -397,12 +413,12 @@ test "custom launch keeps the extended selector index separate from the Gallardo
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v10.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
-        assert s.active==11 && s.slots[11]==10 && s.motors[11].road.vehicle==.Standard
+        assert s.active==12 && s.slots[12]==10 && s.motors[12].road.vehicle==.Standard
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         for i in 0..7 {selected_block(mut s,1800,mut pcm)}
         assert s.active==8 && s.motors[8].road.vehicle==.Gallardo && s.motors[8].cabin.inside
-        for i in 0..7 {selected_block(mut s,100000100,mut pcm)}
-        assert s.active==11 && !s.motors[11].cabin.inside
+        for i in 0..7 {selected_block(mut s,100000200,mut pcm)}
+        assert s.active==12 && !s.motors[12].cabin.inside
     }
 }
 
@@ -442,7 +458,7 @@ test "quickshift override works on every preset without changing the listening s
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
-        let choices:Vec<i32>=[0,1,2,3,4,5,6,7,8,9,10]
+        let choices:Vec<i32>=[0,1,2,3,4,5,6,7,8,9,10,11]
         for j in 0..choices.len() {
             let i=choices[j].to_u64()
             let key=(choices[j]%10)*100+(choices[j]/10)*100000000+1000000

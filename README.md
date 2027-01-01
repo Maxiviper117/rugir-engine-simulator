@@ -52,7 +52,7 @@ The build uses Blood 0.0.27, Python and Visual Studio C++ Build Tools with `edit
 
 Press **A** and hold **W** to drive. Switch between **Dyno**, **Mixer** and **Flyby** on the right. The plot collects torque and power as you accelerate. **Clear** resets it. Mixer buttons adjust each stem in 10% steps. **R** records the master and stems under `results` beside the executable. **Esc** exits.
 
-This version has a 1200 Ã— 716 layout and supports the eleven built-in engines. Use the original dashboard for crossover mode, the oval map and the scrolling crank-order display.
+This version has a 1200 Ã— 716 layout and supports the twelve built-in engines. Use the original dashboard for crossover mode, the oval map and the scrolling crank-order display.
 
 ### Live spectrogram
 
@@ -68,7 +68,7 @@ The analyzer uses a 4,096-sample Hann window at 48 kHz with a new column every 2
 
 ### Starting, tuning and listening
 
-Live mode starts warm in neutral. For a cold pull, press **J** while stationary in neutral, wait for the starter to catch, press **A** and hold **W**. To hear the same engine from outside as you move around it, press **U**. All eleven presets keep wind off.
+Live mode starts warm in neutral. For a cold pull, press **J** while stationary in neutral, wait for the starter to catch, press **A** and hold **W**. To hear the same engine from outside as you move around it, press **U**. All twelve presets keep wind off.
 
 | Key | Control |
 | --- | --- |
@@ -91,7 +91,7 @@ The plot samples estimated crank torque (Nm) and mechanical horsepower against R
 
 ### Switch engines while driving
 
-Click **Engine library** in the Blood dashboard. Filter by **Cars** or **Motorcycles**, or choose **All** to see all eleven engines. Click a card to switch and return to driving. **Back** or **Esc** returns without switching. The active engine is marked in the library.
+Click **Engine library** in the Blood dashboard. Filter by **Cars** or **Motorcycles**, or choose **All** to see all twelve engines. Click a card to switch and return to driving. **Back** or **Esc** returns without switching. The active engine is marked in the library.
 
 The original Windows dashboard uses clickable engine tabs. Both dashboards start on the V12 by default. Engine selection has no keyboard shortcuts.
 
@@ -137,6 +137,14 @@ Launch `./rugir-ui.exe s1000r` or select the S 1000 R under **Motorcycles**. **F
 The scenario covers about 11.4â€“20.6 s on the report clock. It prescribes engine speed from the approximate plotted road speed, a nominal 0.3204 m rear tyre radius and the 1.652 Ã— 2.647 Ã— 2.647 first-gear reduction. It assumes no slip, full throttle followed by a lift near 107 km/h, and fuel cut on overrun. The prescribed run bypasses vehicle dynamics. Live mode uses the simulated drivetrain and can follow a different speed trace.
 
 The [BMW specification sheet, section 8](https://www.press.bmwgroup.com/hungary/article/attachment/T0153426HU/245771#page=16) matches the reference's 118 kW rating. It supplies the 80 Ã— 49.7 mm geometry, 12.0 compression ratio, valve diameters, gearbox ratios, tyre size and torque and power anchors. The single 96 mm equivalent throttle represents four 48 mm bodies. Valve timing, rod length, redline, pipe geometry, damping, rider mass and the rest of the torque curve are estimates. The near-exhaust distance is 0.5 m. Rugir does not model pannier reflections or calibrated microphone SPL.
+
+### Audi Sport quattro S1 E2
+
+Choose **Engine library > Cars > Audi Sport quattro S1 E2** or run `make run ENGINE=s1e2`. Press **A** and hold **W** to accelerate. Watch absolute manifold pressure (MAP) rise above atmospheric pressure as the turbo spools. Use `make flyby ENGINE=s1e2 OUT=results/s1e2.wav` for a controlled pass. The original dashboard accepts `./rugir.exe live s1e2`.
+
+The [1985 Group B engine](examples/v2/s1e2.json) fires 1–2–4–5–3 at 144° intervals into one collector. The [technical specifications](https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf) inform the 79.51 × 85 mm bore and stroke, 144 mm rods, 7.5:1 compression, 20 valves, K27 dimensions and six-speed ratios. The preset uses a 32:7 final drive and one equivalent axle with four-wheel grip. [Audi's quattro history](https://www.audi-mediacenter.com/en/40-years-of-quattro-the-all-conquering-technology-from-audi-12598/download) lists a 1,090 kg rally car.
+
+Live playback and flybys use the [shaft energy model](src/coupled/intake/boost.blood). Exhaust flow drives the turbine and the compressor supplies the throttle. Rotor speed sets blade-pass frequency. The charge model assumes effective intercooling. The 8,200 RPM limit, 150 kPa gauge boost ceiling, turbine flow area, rotor inertia, valve timing and pipe geometry are estimates. Water injection and dedicated rally anti-lag are omitted. This preset has no measured power calibration. The offline v2 `render-f32` path uses the unboosted engine geometry.
 
 ### Lamborghini Gallardo 5.0 preset
 
@@ -259,7 +267,7 @@ With the automatic clutch, shifts at speed take about 0.16 seconds in the GTR an
 
 Hold **W** in neutral or stay in a manual gear to hear the live rev limiter. When **LIMITER** lights up, Rugir starts skipping individual firings. At `redline_rpm` it cuts all new charges. As RPM falls, a few cylinders resume firing before full power returns at `redline_rpm` minus `crankshaft.limiter_hysteresis_rpm`. Skipped cylinders still compress and pump air. The bounce rate depends on crank inertia, friction and load. This is a shared simulation of limiter behavior, with no factory ECU calibration.
 
-Live mode integrates individual combustion pressure against crank leverage. An angle-based filter feeds this work back into the flywheel, calibrated by each preset's torque envelope. Cutting a cylinder changes both the exhaust and the acceleration. Idle targets are 950 RPM, 1,000 on the Gallardo and 1,300 on the MT-10. The cold governor settles as the engine warms. Dynamic valve timing, port filling, spark maps, idle behavior and hardware resonances are illustrative estimates.
+Live mode integrates individual combustion pressure against crank leverage. An angle-based filter feeds this work back into the flywheel, calibrated by each preset's torque envelope. Cutting a cylinder changes both the exhaust and the acceleration. Idle targets are 950 RPM, 1,000 on the Gallardo, 1,200 on the Audi and 1,300 on the motorcycles. The cold governor settles as the engine warms. Dynamic valve timing, port filling, spark maps, idle behavior and hardware resonances are illustrative estimates.
 
 The live model estimates separate throttle volumes on the M3, GTR, LFA and MT-10. It models cam drive slack, piston reversal, bearing loads, mount motion, clutch chatter, gear mesh and torque reversals. The GTR retains its dedicated straight-cut transmission. The observer uses front, mid and rear placements, with the generic V8 as an example of a rear engine. These positions and the moving listener paths are approximations.
 
