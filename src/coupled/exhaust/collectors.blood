@@ -197,6 +197,7 @@ fn update_flow(mut a:Acoustics,i:u64,bank:u64,n:u64,flux:f64) {
     for j in k..(k+3) {a.mean_flow[j]+=change}
     if a.header.bank.len()>0 {a.mean_flow[a.header.first+a.header.group[i]]+=change}
     a.mean_flow[n+bank]+=change
+    if a.shared {return}
     a.mean_flow[n+m+2*bank]+=change
     a.mean_flow[n+m+2*bank+1]+=change
 }

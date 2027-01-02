@@ -1,0 +1,30 @@
+namespace rugir.coupled
+
+test "F2004 uses two open five-cylinder banks and seven ratios" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/f2004.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let a=s.active
+        let e=s.engines[a]
+        assert s.slots[a]==14 && s.motors[a].road.vehicle==.F2004
+        assert bounded(s.motors[a].swept*1000000.0,2997.0,2999.0)
+        assert s.motors[a].shaft.rpm==4000.0 && e.redline_rpm==19000.0
+        assert !s.motors[a].pipes.catalyst_enabled && !s.motors[a].turbo.spec.enabled
+        for i in 0..2 {
+            assert !s.motors[a].banks[i].silencer
+            for j in 0..5 {
+                let c=e.cylinders[2*j+i]
+                assert c.bank==i && c.fire_deg==144.0*j.to_f64()+90.0*i.to_f64()
+            }
+        }
+        for i in 1..8 {
+            select_gear(mut s.motors[a].road,1,e.redline_rpm)
+            assert s.motors[a].road.gear==i && ratio(i,.F2004)>ratio(i+1,.F2004)
+        }
+        select_gear(mut s.motors[a].road,1,e.redline_rpm)
+        assert s.motors[a].road.gear==7
+        s.motors[a].road.velocity=60.0
+        switch_to(mut s,4)
+        assert s.active==4 && s.motors[4].road.gear==6
+    }
+}

@@ -74,15 +74,15 @@ test "oval is tangent continuous with enough delay history for a whole lap" {
 test "physical stereo paths and spherical spreading on the oval" {
     let c=default_pass()
     let axis:(f64,f64)=(1.0,0.0)
-    let left=emitter_ray(c,true,0.0,0.15,2,0,false,oval_position(-48.0),axis,0.0,0.0)
-    let right=emitter_ray(c,true,0.0,0.15,2,1,false,oval_position(-48.0),axis,0.0,0.0)
+    let left=emitter_ray(c,true,0.0,0.15,2,0,false,oval_position(-48.0),axis,0.0,0.0,0.0)
+    let right=emitter_ray(c,true,0.0,0.15,2,1,false,oval_position(-48.0),axis,0.0,0.0,0.0)
     assert left.delay<right.delay
-    let reflected=emitter_ray(c,true,0.0,0.15,2,0,true,oval_position(-48.0),axis,0.0,0.0)
+    let reflected=emitter_ray(c,true,0.0,0.15,2,0,true,oval_position(-48.0),axis,0.0,0.0,0.0)
     assert reflected.delay>left.delay && reflected.high<left.high
     c.directional=false
     c.absorption=false
-    let near=emitter_ray(c,true,0.0,0.15,2,0,false,oval_position(0.0),axis,0.0,0.0)
-    let far=emitter_ray(c,true,0.0,0.15,2,0,false,oval_position(HALF_LAP_M),axis,0.0,0.0)
+    let near=emitter_ray(c,true,0.0,0.15,2,0,false,oval_position(0.0),axis,0.0,0.0,0.0)
+    let far=emitter_ray(c,true,0.0,0.15,2,0,false,oval_position(HALF_LAP_M),axis,0.0,0.0,0.0)
     assert bounded(near.low/far.low,38.0,40.0)
     let car=starting_grid()
     advance_oval(mut car,48.0+LAP_M)

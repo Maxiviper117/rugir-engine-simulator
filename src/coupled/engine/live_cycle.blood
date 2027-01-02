@@ -151,7 +151,7 @@ fn warm_exhaust(mut motor:LiveEngine,e:Engine) {
         let inlet=b.gas_temp_k*(0.80+0.16*heat+0.10*hot)/0.80
         motor.banks[i].inlet_temp=inlet
         let chamber=segment_temp(motor.banks[i].chamber,inlet,motor.banks[i].chamber_in,b.chamber_id,b.chamber_m,b,p)
-        let exit=segment_temp(motor.banks[i].temperature,chamber,motor.banks[i].pipe_in,b.diameter_m,b.length_m-b.start_m-b.chamber_m,b,p)
+        let exit=segment_temp(motor.banks[i].temperature,if motor.pipes.shared {inlet} else {chamber},motor.banks[i].pipe_in,b.diameter_m,b.length_m-b.start_m-b.chamber_m,b,p)
         motor.banks[i].chamber_in=0.0
         motor.banks[i].pipe_in=0.0
         motor.banks[i].chamber=chamber
@@ -162,6 +162,7 @@ fn warm_exhaust(mut motor:LiveEngine,e:Engine) {
         segment_speed(mut motor.pipes.tubes[k],chamber,p)
         segment_speed(mut motor.pipes.tubes[k+1],exit,p)
     }
+    if motor.pipes.shared {heat_rear(mut motor,e)}
     hot_junctions(e,mut motor.pipes)
 }
 

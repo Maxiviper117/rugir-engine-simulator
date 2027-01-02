@@ -1,0 +1,70 @@
+namespace rugir.coupled
+
+@derive(std.Json)
+struct TankGeometry {engine:str,feed_fraction:f64,link_m:f64,bore_m:f64}
+
+// Positive flow runs from the throttle into the feed volume, then
+// through the connecting passage into the runner volume. Pressures
+// are suction relative to the slowly varying plenum pressure.
+@derive(Copy)
+struct SplitTank {
+    feed_z:f64,runner_z:f64,mass:f64,drag:f64,loss:f64,
+    suction:f64,flow:f64
+}
+
+fn install_tank(mut a:Induction,s:TankGeometry) -> bool {
+    if a.tanks.len()>0 || !bounded(s.feed_fraction,0.05,0.95) || !bounded(s.link_m,0.005,0.5)
+        || !bounded(s.bore_m,0.01,0.25) {return false}
+    let cross=area(s.bore_m)
+    let z=0.5/(LIVE_RATE*a.path.compliance)
+    // Two unflanged ends. The small-signal resistance is the derivative
+    // of the expansion head about the current throat volume flow.
+    let length=s.link_m+0.6133*s.bore_m
+    a.tanks.push(SplitTank {feed_z:z/s.feed_fraction,runner_z:z/(1.0-s.feed_fraction),
+        mass:2.0*LIVE_RATE*a.rho*length/cross,loss:a.rho/(cross*cross),
+        drag:32.0*viscosity(a.temp)*s.link_m/(cross*s.bore_m*s.bore_m),
+        suction:0.0,flow:0.0})
+    true
+}
+
+fn split_flow(mut p:IntakePath,mut tank:SplitTank,demand:f64,bulk:f64) -> f64 {
+    // Eliminate the two midpoint pressures. The resulting symmetric
+    // system has positive inertia and dissipative series resistances.
+    let z=tank.feed_z
+    let w=tank.runner_z
+    let m=2.0*LIVE_RATE*p.inertance
+    let a=m+p.filter+p.resistance+z
+    let b=tank.mass+tank.drag+tank.loss*std.f64.abs(bulk)+z+w
+    let drive=m*p.flow+p.suction+p.drive
+    let delta=tank.mass*tank.flow+tank.suction-p.suction+w*demand
+    let link=(delta+z*drive/a)/(b-z*z/a)
+    let inlet=(drive+z*link)/a
+    p.suction+=2.0*z*(link-inlet)
+    tank.suction+=2.0*w*(demand-link)
+    tank.flow=2.0*link-tank.flow
+    p.flow=2.0*inlet-p.flow
+    inlet
+}
+
+test "a split plenum conserves volume and dissipates stored energy after an impulse" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let m=start_live(e,.Standard)
+        let specs=std.json.decode<Vec<TankGeometry>>(std.sys.Fs.read_text("examples/live/surge-tanks.json")?)?
+        assert install_tank(mut m.inlet,specs[0])
+        let p=m.inlet.path
+        let t=m.inlet.tanks[0]
+        t.suction=100.0
+        let energy=10000.0/t.runner_z
+        for i in 0..1200 {
+            let initial=p.suction/t.feed_z+t.suction/t.runner_z
+            let flow=split_flow(mut p,mut t,0.0,0.01)
+            assert std.f64.abs(p.suction/t.feed_z+t.suction/t.runner_z-initial+2.0*flow)<1e-10
+            let next=p.suction*p.suction/t.feed_z+t.suction*t.suction/t.runner_z+
+                2.0*LIVE_RATE*p.inertance*p.flow*p.flow+t.mass*t.flow*t.flow
+            assert next<=energy+1e-12
+            energy=next
+        }
+        assert energy<10000.0/t.runner_z
+    }
+}

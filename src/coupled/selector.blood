@@ -16,14 +16,24 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 }
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
-    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","mt10","gallardo","s1000r","s1000rr","s1e2"]
+    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","mt10","gallardo","s1000r","s1000rr","s1e2","f2004"]
     // Preserve native and dashboard slot IDs. Slot 7 retired, 10 is custom.
-    let preset_slots:Vec<u64>=[1,2,3,4,5,6,8,9,11,12,13]
+    let preset_slots:Vec<u64>=[1,2,3,4,5,6,8,9,11,12,13,14]
     let config=std.sys.Fs.read_text("examples/live/collectors.json") ?? "[]"
     let headers=std.json.decode<Vec<HeaderSpec>>(config) ?? []
     let routes=std.sys.Fs.read_text("examples/live/exhaust.json") ?? "[]"
     let layouts=std.json.decode<Vec<ExhaustLayout>>(routes) ?? {
         std.sys.Stdio.eprintln("Ignoring malformed examples/live/exhaust.json")
+        []
+    }
+    let rear_data=std.sys.Fs.read_text("examples/live/silencers.json") ?? "[]"
+    let boxes=std.json.decode<Vec<RearLayout>>(rear_data) ?? {
+        std.sys.Stdio.eprintln("Ignoring malformed examples/live/silencers.json")
+        []
+    }
+    let tank_data=std.sys.Fs.read_text("examples/live/surge-tanks.json") ?? "[]"
+    let tanks=std.json.decode<Vec<TankGeometry>>(tank_data) ?? {
+        std.sys.Stdio.eprintln("Ignoring malformed examples/live/surge-tanks.json")
         []
     }
     let angles=std.sys.Fs.read_text("examples/live/merge-geometry.json") ?? "[]"
@@ -68,7 +78,7 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
         }
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
             else if name=="mt10" {.Mt10}
-            else if name=="s1e2" {.S1e2} else if name=="s1000rr" {.S1000rr} else if name=="s1000r" {.S1000r} else if name=="gallardo" {.Gallardo} else {.Standard}
+            else if name=="f2004" {.F2004} else if name=="s1e2" {.S1e2} else if name=="s1000rr" {.S1000rr} else if name=="s1000r" {.S1000r} else if name=="gallardo" {.Gallardo} else {.Standard}
         let key=if custom {"custom:${e.name}"} else {name}
         let route=ExhaustLayout {engine:"",catalyst:true,silencer:true,bypass:true,wall_mm:1.5}
         for j in 0..layouts.len() {
@@ -98,6 +108,18 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
             if profiles[j].engine!=key {continue}
             if !apply_radiation(mut motor,e,profiles[j]) {
                 std.sys.Stdio.eprintln("Ignoring out-of-range radiation profile for $key")
+            }
+            break
+        }
+        for j in 0..boxes.len() {
+            if !route.silencer || boxes[j].engine!=key {continue}
+            if !install_rear(mut motor,e,boxes[j]) {std.sys.Stdio.eprintln("Invalid shared silencer for $key")}
+            break
+        }
+        for j in 0..tanks.len() {
+            if tanks[j].engine!=key {continue}
+            if !install_tank(mut motor.inlet,tanks[j]) {
+                std.sys.Stdio.eprintln("Invalid split tank for $key")
             }
             break
         }
@@ -140,7 +162,7 @@ fn switch_to(mut s:Selector, next:u64) {
     let limit=s.engines[next].redline_rpm
     let d=parked(s.motors[next].road.vehicle)
     d.velocity=old.velocity
-    d.gear=old.gear
+    d.gear=if old.gear>top_gear(d.vehicle) {top_gear(d.vehicle)} else {old.gear}
     d.load=old.load
     d.clutch=old.clutch
     if old.clutch==.Releasing {
@@ -149,7 +171,7 @@ fn switch_to(mut s:Selector, next:u64) {
     let rpm=std.num.min(shaft.rpm,limit)
     if d.gear>0 {
         let sync=d.velocity*30.0/(PI*d.radius)
-        while d.gear<6 && sync*ratio(d.gear,d.vehicle)>limit {d.gear+=1}
+        while d.gear<top_gear(d.vehicle) && sync*ratio(d.gear,d.vehicle)>limit {d.gear+=1}
         let target=sync*ratio(d.gear,d.vehicle)
         if target>limit {d.gear=0; d.load=0.0}
         else if d.clutch==.Auto && target>1200.0 {rpm=target}
@@ -368,7 +390,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
-        assert s.engines.len()==11 && s.active==4
+        assert s.engines.len()==12 && s.active==4
         assert !s.motors[0].crossover && s.motors[3].road.vehicle==.Lfa && s.motors[4].crossover
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         s.motors[4].road.velocity=24.0
@@ -456,12 +478,12 @@ test "custom launch keeps the extended selector index separate from the Gallardo
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v10.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
-        assert s.active==11 && s.slots[11]==10 && s.motors[11].road.vehicle==.Standard
+        assert s.active==12 && s.slots[12]==10 && s.motors[12].road.vehicle==.Standard
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         for i in 0..7 {selected_block(mut s,1700,mut pcm)}
         assert s.active==7 && s.motors[7].road.vehicle==.Gallardo && s.motors[7].cabin.inside
-        for i in 0..7 {selected_block(mut s,100000100,mut pcm)}
-        assert s.active==11 && !s.motors[11].cabin.inside
+        for i in 0..7 {selected_block(mut s,100000200,mut pcm)}
+        assert s.active==12 && !s.motors[12].cabin.inside
     }
 }
 

@@ -31,7 +31,7 @@ fn begin_pass(mut m:LiveEngine,c:PassSettings) {
     m.stage.garage=0.0
     m.master=clean_master()
     m.road=parked(m.road.vehicle)
-    m.road.gear=6
+    m.road.gear=top_gear(m.road.vehicle)
     m.unit.start=running()
     m.unit.ecu.launch=false
     m.unit.dyno=released()
@@ -46,7 +46,7 @@ pub fn capture_pass(text:str,config:str,lfa:bool) -> Option<PassCapture> needs {
     if !valid_pass(c,s.engines[a].redline_rpm) {return .None}
     begin_pass(mut s.motors[a],c)
     s.motors[a].stats.probes=source_probes(s.engines[a].cylinders.len(),s.engines[a].exhaust_banks.len(),
-        s.motors[a].pipes.header.bank.len())
+        s.motors[a].pipes.header.bank.len(),if s.motors[a].pipes.shared {s.motors[a].stage.field.banks} else {0})
     prepare_probes(mut s.motors[a].stats)
     s.motors[a].stats.trace=Vec.filled(PASS_BLOCKS*LIVE_FRAMES*4,0.0)
     let out:Vec<f64>=Vec.filled(PASS_BLOCKS*LIVE_FRAMES*2,0.0)

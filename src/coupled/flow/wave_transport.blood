@@ -1,16 +1,16 @@
 namespace rugir.coupled
 
 @derive(Copy)
-struct WaveCell {past:f64,centre:f64,right:f64,flux:f64}
+struct WaveCell {past:f64,centre:f64,before:f64,flux:f64}
 
-fn empty_cell() -> WaveCell {WaveCell {past:0.0,centre:0.0,right:0.0,flux:0.0}}
+fn empty_cell() -> WaveCell {WaveCell {past:0.0,centre:0.0,before:0.0,flux:0.0}}
 
 struct WaveState {cells:Vec<WaveCell>,mean:f64,a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64}
 fn quiet_wave() -> WaveState {WaveState {cells:[],mean:0.0,a:0.0,b:0.0,c:0.0,d:0.0,e:0.0,f:0.0,g:0.0,h:0.0}}
 
 fn staged_wave(t:Tube) -> WaveState {
     let w=quiet_wave()
-    // Allocate once. Each MUSCL stage needs two samples of look-ahead.
+    // Allocate once. Each face update needs two samples of look-ahead.
     // Budget 40% of the nominal travel time for the stencil.
     w.cells=Vec.filled(t.delay/5,empty_cell())
     move w
@@ -23,10 +23,35 @@ fn half_slope(l:f64,r:f64) -> f64 {
     clamp(0.25*(l+r),-bound,bound)
 }
 
-// Retarded time increases to the right. Compression travels to the left,
-// so the scalar flux is concave. The entropy solution uses the larger
-// incoming flux at a shock and zero at a fan spanning zero pressure.
-// Store one shared face flux so neighbouring contributions cancel exactly.
+// Left and right second differences estimate curvature on either side
+// of the face. Keep a smooth extremum if both stencils agree. Reject an
+// isolated jump, a new extremum next to a plateau, or crossing rays.
+fn face_flux(a:f64,b:f64,c:f64,d:f64,k:f64) -> f64 {
+    let l=b-a
+    let s=c-b
+    let r=d-c
+    let left=s-l
+    let right=r-s
+    let bend=0.25*(r-l)
+    let p=0.5*(b+c)-bend/3.0
+    let smooth=(l*s>0.0 && r*s>0.0 && std.f64.abs(left-right)<=std.f64.abs(s))
+        || (l!=0.0 && r!=0.0 && left*right>0.0 && std.f64.abs(left-right)<=std.f64.abs(bend))
+    if smooth && k*(std.f64.abs(p)+std.f64.abs(s)+2.0*std.f64.abs(bend))<1.0 {
+        // In face coordinates the parabola p+s*x+bend*x² integrates
+        // to b and c over the two unit cells. Solve x=k*P(x) for the
+        // characteristic foot, taking the root continuous at k=0.
+        let h=1.0-k*s
+        let x=2.0*k*p/(h+std.f64.sqrt(h*h-4.0*k*k*bend*p))
+        // Integral from 0 to x minus x²/(2k), using x/k=P(x).
+        return x*(0.5*p-bend*x*x/6.0)
+    }
+    // Limited Hancock states, then the entropy flux for -pressure²/2.
+    let upstream=b+(1.0+clamp(k*b,-1.0,1.0))*half_slope(l,s)
+    let downstream=c-(1.0-clamp(k*c,-1.0,1.0))*half_slope(s,r)
+    wave_flux(std.num.max(0.0,std.num.max(-upstream,downstream)),k)
+}
+
+// Cache the shared face flux so neighbouring increments cancel exactly.
 fn nonlinear_line(mut w:WaveState,input:f64,k:f64) -> f64 {
     let count=w.cells.len()
     if count==0 {return input}
@@ -34,14 +59,8 @@ fn nonlinear_line(mut w:WaveState,input:f64,k:f64) -> f64 {
     let x=input
     for j in 0..count {
         let cell=w.cells[j]
-        let p=cell.centre-w.mean
-        let slope=half_slope(cell.centre-cell.past,x-cell.centre)
-        // Hancock half step. The characteristic speed is bounded by
-        // the same linear continuation as the integrated face flux.
-        let mid=p+clamp(step*p,-1.0,1.0)*slope
-        let incoming=std.num.max(0.0,std.num.max(-cell.right,mid-slope))
-        let flux=wave_flux(incoming,step)
-        w.cells[j]=WaveCell {past:cell.centre,centre:x,right:mid+slope,flux:flux}
+        let flux=face_flux(cell.before-w.mean,cell.past-w.mean,cell.centre-w.mean,x-w.mean,step)
+        w.cells[j]=WaveCell {before:cell.past,past:cell.centre,centre:x,flux:flux}
         x=cell.past+(flux-cell.flux)
     }
     x
@@ -240,4 +259,62 @@ test "shock and expansion preserve pressure integral and dissipate wave energy" 
         energy+=y*y
     }
     assert std.f64.abs(sum)<1e-10 && energy<80.0
+}
+
+// Before characteristic crossing, a constant pressure offset translates
+// the sine without changing its harmonic magnitudes. A sign-dependent
+// split can create a false burst every time the input goes through zero.
+test "smooth curvature preserves sine harmonics across zero and with bias" {
+    let k=0.875*1.05*48000.0/(580.0*101325.0)
+    for bias in [0.0f64,9000.0] {
+        let w=quiet_wave()
+        w.cells=Vec.filled(18,empty_cell())
+        let re:Vec<f64>=Vec.filled(20,0.0)
+        let im:Vec<f64>=Vec.filled(20,0.0)
+        for i in 0..360 {
+            let phase=2.0*PI*i.to_f64()/120.0
+            let y=nonlinear_line(mut w,bias+8000.0*std.f64.sin(phase),k)
+            if i<240 {continue}
+            for j in 0..20 {
+                let angle=(20+j).to_f64()*phase
+                re[j]+=y*std.f64.cos(angle)
+                im[j]+=y*std.f64.sin(angle)
+            }
+        }
+        let power=0.0
+        for j in 0..20 {power+=re[j]*re[j]+im[j]*im[j]}
+        assert std.f64.sqrt(2.0*power)/120.0<0.01
+    }
+}
+
+test "compressive pulse converges in amplitude and arrival before a shock" {
+    // For a Gaussian of width sigma, peak compression is
+    // A*exp(-1/2)/sigma. Here k times that gradient is below 0.5.
+    let previous=0.02
+    for j in 0..3 {
+        let scale=1u64<<j
+        let sigma=8.0*scale.to_f64()
+        let k=0.875*1.05*48000.0*scale.to_f64()/(580.0*101325.0)
+        let w=quiet_wave()
+        w.cells=Vec.filled(18*scale,empty_cell())
+        let error=0.0
+        let power=0.0
+        let balance=0.0
+        for i in 0..(320*scale) {
+            let t=i.to_f64()-120.0*scale.to_f64()
+            let x=8000.0*std.f64.exp(-0.5*t*t/(sigma*sigma))
+            let y=nonlinear_line(mut w,x,k)
+            let exact=0.0
+            for n in 0..40 {
+                let u=(t-2.0*w.cells.len().to_f64()+k*exact)/sigma
+                exact=8000.0*std.f64.exp(-0.5*u*u)
+            }
+            error+=(y-exact)*(y-exact)
+            power+=exact*exact
+            balance+=y-x
+        }
+        let relative=std.f64.sqrt(error/power)
+        assert std.f64.abs(balance)<1e-7 && relative<0.4*previous
+        previous=relative
+    }
 }

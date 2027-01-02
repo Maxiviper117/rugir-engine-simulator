@@ -23,6 +23,12 @@ fn mic_tap(b:Exhaust, offset:f64, speed:f64) -> MicTap {
 
 fn listen_at(line:Vec<f64>, at:u64, tap:MicTap) -> f64 {
     let i=(at+SLOTS-tap.delay)%SLOTS
+    // The current sample has already been written. Match the duct's
+    // fractional delay without reading ahead of the microphone history.
+    if tap.delay>=1 && tap.delay+2<SLOTS {
+        return tap.gain*interpolate_wave(line[(i+1)%SLOTS],line[i],
+            line[(i+SLOTS-1)%SLOTS],line[(i+SLOTS-2)%SLOTS],tap.fraction)
+    }
     tap.gain*(line[i]+tap.fraction*(line[(i+SLOTS-1)%SLOTS]-line[i]))
 }
 
@@ -95,7 +101,13 @@ fn live_exhaust(e:Engine, mut motor:LiveEngine) -> (f64,f64) {
         else {clamp((speed+0.45*r.plate+0.14*motor.road.load-motor.unit.ecu.map.bypass+mode)/0.30,0.0,1.0)}
     let left=0.0
     let right=0.0
-    for i in 0..motor.banks.len() {
+    if motor.pipes.shared {
+        let pair=shared_sample(mut motor,e,at)
+        left=pair.0
+        right=pair.1
+    }
+    let independent=if motor.pipes.shared {0} else {motor.banks.len()}
+    for i in 0..independent {
         let opening=if motor.banks[i].valved {target} else {0.0}
         let sample=if motor.banks[i].silencer {outlet(mut motor.banks[i],motor.pipes.muffled[i],motor.pipes.far[i],opening)}
             else {0.009*motor.pipes.far[i]}
@@ -252,7 +264,7 @@ fn flow_sound(mut bank:LiveBank,b:Exhaust,p:f64,header_c:f64,c:f64,du:f64,loss:f
     let jet=jet_pressure(mut bank.plume,outward,bank.pipe_gas.k,b.outlet_diameter_m,rho,c,b.microphone_distance_m)
     let impulse=lip_pressure(mut bank.lip,u,du,b.outlet_diameter_m,rho,c,b.microphone_distance_m)
     let transmission=2.0*cross/(cross+chamber)
-    flow_sources(mut bank,b,chamber_rho,f,mix)
+    flow_sources(mut bank,b,chamber_rho,f,mix,1.0)
     let source=chamber_rho*shear*mix
     (transmission*source,0.009*(jet+impulse))
 }

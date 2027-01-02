@@ -32,7 +32,7 @@ fn convect(mut s:ShearLayer,u:f64,length:f64,velocity:f64,contrast:f64,decay:f64
     (survival*v,survival*h)
 }
 
-fn flow_sources(mut bank:LiveBank,b:Exhaust,rho:f64,inlet:Inflow,mix:f64) {
+fn flow_sources(mut bank:LiveBank,b:Exhaust,rho:f64,inlet:Inflow,mix:f64,portion:f64) {
     let mass=bank.collector_gas.mass
     bank.layer.mixed_h+=(bank.hot_flux-inlet.mass*bank.layer.mixed_h)/(mass+inlet.mass)
     bank.hot_flux=0.0
@@ -40,7 +40,7 @@ fn flow_sources(mut bank:LiveBank,b:Exhaust,rho:f64,inlet:Inflow,mix:f64) {
         (mass+inlet.mass+bank.chamber_gas.mass)
     // At nearly constant pressure ds/cp is approximately dh/h.
     let contrast=bank.layer.mixed_h/bank.layer.mean_h-1.0
-    let u=bank.collector_gas.speed
+    let u=bank.collector_gas.speed*portion
     let ratio=area(b.diameter_m)/area(b.chamber_id)
     let decay=0.164316767*std.f64.sqrt(bank.chamber_gas.k)/(0.14*b.diameter_m)
     let packet=convect(mut bank.layer,0.5*(1.0+ratio)*u,b.chamber_m,mix,contrast,decay)

@@ -1,7 +1,9 @@
 namespace rugir.coupled
 
 // Cover a 5 m duct at 300 K and 48 kHz x 16, including the interpolation tap.
-const SLOTS: u64 = 16384
+// Stagger adjacent f64 rings by one 64-byte cache line. With a power
+// of two stride, simultaneous pipe reads compete for the same sets.
+const SLOTS: u64 = 16384+8
 
 @derive(Copy)
 struct Tube {
@@ -42,6 +44,7 @@ fn lowpass_coeff(freq: f64, rate: f64) -> f64 {1.0-std.f64.exp(-2.0*PI*freq/rate
 fn junction(weighted: f64, admittance: f64) -> f64 {2.0*weighted/admittance}
 
 struct Acoustics {
+    shared:bool,
     catalyst_enabled:bool,
     steps:Vec<AreaStep>,
     mean_flow:Vec<f64>, waves:Vec<WaveState>, prepared:bool, header:Collectors,
@@ -98,7 +101,7 @@ fn create_acoustics(e: Engine, rate: f64) -> Acoustics {
         }
     }
     let total=tubes.len()
-    Acoustics {catalyst_enabled:true,steps:Vec.filled(2*m,AreaStep {memory:0.0}),mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
+    Acoustics {shared:false,catalyst_enabled:true,steps:Vec.filled(2*m,AreaStep {memory:0.0}),mean_flow:Vec.filled(total,0.0),waves:[],prepared:false,header:direct_headers(),tubes:move tubes,forward:Vec.filled(total*SLOTS,0.0),backward:Vec.filled(total*SLOTS,0.0),
         in_f:Vec.filled(total,0.0),in_b:Vec.filled(total,0.0),bank_sum:Vec.filled(m,0.0),bank_adm:move adm,
         far:Vec.filled(m,0.0),radiation_lp:Vec.filled(m,0.0),radiation_dc:Vec.filled(m,0.0),muffled:Vec.filled(m,0.0),
         muffler_coeff:move mufflers,reflect_coeff:move reflections,dc_coeff:lowpass_coeff(45.0,rate),cursor:0}
@@ -189,6 +192,19 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
     for i in 0..m {
         let j=n+i
         let b=e.exhaust_banks[i]
+        let out=a.bank_sum[i]-a.in_b[j]
+        if a.header.active {
+            out+=a.header.merges[i].jump
+            // Frequency-dependent catalyst loss and amplitude-dependent
+            // dissipation in the hot gas. Neither stage can add energy.
+            if a.catalyst_enabled {
+                a.header.catalyst[i]+=a.header.loss[i]*(out-a.header.catalyst[i])
+                out=0.72*out+0.28*a.header.catalyst[i]
+            }
+            out/=1.0+0.0000008*std.f64.abs(out)
+        }
+        a.forward[j*SLOTS+at]=out
+        if a.shared {continue}
         let k=n+m+2*i
         if a.header.active {
             chamber_step_waves(mut a,j,k,2*i,at,detail_rate)
@@ -203,18 +219,6 @@ fn advance_waveguide(e: Engine, mut a: Acoustics, sources: Vec<AcousticSource>, 
         a.radiation_dc[i]=a.radiation_lp[i]
         a.radiation_lp[i]=resp.state
         a.backward[(k+1)*SLOTS+at]=resp.reflected
-        let out=a.bank_sum[i]-a.in_b[j]
-        if a.header.active {
-            out+=a.header.merges[i].jump
-            // Frequency-dependent catalyst loss and amplitude-dependent
-            // dissipation in the hot gas. Neither stage can add energy.
-            if a.catalyst_enabled {
-                a.header.catalyst[i]+=a.header.loss[i]*(out-a.header.catalyst[i])
-                out=0.72*out+0.28*a.header.catalyst[i]
-            }
-            out/=1.0+0.0000008*std.f64.abs(out)
-        }
-        a.forward[j*SLOTS+at]=out
         let radiated=resp.far
         a.far[i]=radiated
         a.muffled[i]+=a.muffler_coeff[i]*(radiated-a.muffled[i])

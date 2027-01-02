@@ -10,7 +10,7 @@ fn meter_probe(mut probes:Vec<Probe>,name:str,index:u64) {
     probes.push(Probe {name:name.clone(),index:index,samples:0,mean:0.0,rms:0.0,peak_abs:0.0,band_rms:0.0,re:Vec.filled(4,0.0),im:Vec.filled(4,0.0)})
 }
 
-fn source_probes(n:u64,banks:u64,groups:u64) -> Vec<Probe> {
+fn source_probes(n:u64,banks:u64,groups:u64,tips:u64) -> Vec<Probe> {
     let p:Vec<Probe>=[]
     for i in 0..n {
         meter_probe(mut p,"cylinder_pa",i)
@@ -25,30 +25,35 @@ fn source_probes(n:u64,banks:u64,groups:u64) -> Vec<Probe> {
     for i in 0..banks {
         meter_probe(mut p,"collector_pa",i)
         meter_probe(mut p,"expansion_pa",i)
-        meter_probe(mut p,"jet_pa_at_mic",i)
+        meter_probe(mut p,if tips>0 {"valve_fraction"} else {"jet_pa_at_mic"},i)
         meter_probe(mut p,"entropy_pa",i)
         meter_probe(mut p,"transverse_pa",i)
-        meter_probe(mut p,"outlet_signal",i)
+        meter_probe(mut p,if tips>0 {"direct_fraction"} else {"outlet_signal"},i)
         meter_probe(mut p,"vortex_edge_pa",i)
     }
     for i in 0..banks {
         meter_probe(mut p,"junction_pa",i)
         meter_probe(mut p,"chamber_forward_pa",i)
-        meter_probe(mut p,"incident_pa",i)
-        meter_probe(mut p,"reflected_pa",i)
-        meter_probe(mut p,"net_wave_w",i)
-        meter_probe(mut p,"radiated_pa",i)
-        meter_probe(mut p,"pipe_signal",i)
+        meter_probe(mut p,if tips>0 {"direct_forward_pa"} else {"incident_pa"},i)
+        meter_probe(mut p,if tips>0 {"direct_return_pa"} else {"reflected_pa"},i)
+        meter_probe(mut p,if tips>0 {"direct_wave_w"} else {"net_wave_w"},i)
+        meter_probe(mut p,if tips>0 {"quiet_return_pa"} else {"radiated_pa"},i)
+        meter_probe(mut p,if tips>0 {"collector_return_pa"} else {"pipe_signal"},i)
     }
     for i in 0..n {meter_probe(mut p,"outgoing_pa",i)}
     for i in 0..banks {
         meter_probe(mut p,"collector_wave_w",i)
         meter_probe(mut p,"chamber_wave_w",i)
-        meter_probe(mut p,"mouth_pa",i)
-        meter_probe(mut p,"radiated_w",i)
+        meter_probe(mut p,if tips>0 {"quiet_m_s"} else {"mouth_pa"},i)
+        meter_probe(mut p,if tips>0 {"direct_m_s"} else {"radiated_w"},i)
     }
     for i in 0..(banks+groups) {
         for name in ["merge_local_pa","merge_drive_pa","merge_jump_pa","merge_available_w","merge_work_w","merge_heat_w"] {
+            meter_probe(mut p,name,i)
+        }
+    }
+    for i in 0..tips {
+        for name in ["incident_pa","reflected_pa","net_wave_w","mouth_pa","pipe_signal","jet_pa_at_mic","outlet_signal"] {
             meter_probe(mut p,name,i)
         }
     }

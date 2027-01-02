@@ -25,7 +25,7 @@ fn quiet_ray() -> Ray {
 
 struct Field {
     weights:Vec<f64>,
-    jets:Vec<f64>, jet_mach:Vec<f64>, radius:Vec<f64>, outlets:Vec<f64>, lateral:Vec<f64>, banks:u64,
+    jets:Vec<f64>, jet_mach:Vec<f64>, radius:Vec<f64>, outlets:Vec<f64>, lateral:Vec<f64>, rise:Vec<f64>, banks:u64,
     config:PassSettings, arrivals:Vec<f64>, rays:Vec<Ray>, bass:Vec<f64>, body:Vec<f64>,
     bike:bool, ready:bool, running:bool
 }
@@ -36,7 +36,7 @@ fn free_field(banks:u64) -> Field {
     let emitters=2*banks+5
     Field {weights:[0.65,1.65,0.85,0.42,0.42,0.42],
         jets:Vec.filled(banks,0.0),jet_mach:Vec.filled(banks,0.0),radius:Vec.filled(banks,0.0),
-        outlets:Vec.filled(banks,0.0),lateral:Vec.filled(banks,0.0),banks:banks,config:default_pass(),
+        outlets:Vec.filled(banks,0.0),rise:Vec.filled(banks,0.0),lateral:Vec.filled(banks,0.0),banks:banks,config:default_pass(),
         arrivals:Vec.filled(2*HISTORY,0.0),rays:Vec.filled(emitters*4,quiet_ray()),
         bass:Vec.filled(emitters,0.0),body:Vec.filled(emitters,0.0),bike:false,ready:false,running:false}
 }
@@ -51,13 +51,13 @@ fn disk_pattern(x:f64) -> f64 {
 
 // Coordinates are relative to the chassis centre.
 priv fn emitter_ray(c:PassSettings,bike:bool,lateral:f64,engine:f64,i:u64,ear:u64,image:bool,
-    pos:(f64,f64),axis:(f64,f64),radius:f64,mach:f64) -> Ray {
+    pos:(f64,f64),axis:(f64,f64),radius:f64,mach:f64,rise:f64) -> Ray {
     let pipe=i<=1
     let along=if pipe {if bike {-0.82} else {-2.0}}
         else if i==2 {engine+0.28} else if i==3 {engine}
         else if i==4 {engine-0.32} else if bike {-0.68} else {-1.29}
     if i==1 {along-=4.0*radius}
-    let height=if pipe {if bike {0.51} else {0.31}} else if i==2 {0.85}
+    let height=if pipe {rise+(if bike {0.51} else {0.31})} else if i==2 {0.85}
         else if i==3 {0.55} else if i==6 {0.06} else {0.32}
     let sign:f64=if ear==0 {-1.0} else {1.0}
     let x=pos.0+axis.0*along-axis.1*lateral-sign*c.spacing_m*0.5
@@ -121,7 +121,7 @@ fn aim(mut f:Field,engine:f64,metres:f64,speed:f64) {
         let kind=if slot<f.banks {0} else if pipe {1} else {slot-2*f.banks+2}
         let radius=if pipe {f.radius[bank]} else {0.0}
         let mach=if pipe {f.jet_mach[bank]} else {0.0}
-        let target=emitter_ray(f.config,f.bike,lateral,engine,kind,k%2,k%4>=2,p,axis,radius,mach)
+        let target=emitter_ray(f.config,f.bike,lateral,engine,kind,k%2,k%4>=2,p,axis,radius,mach,if pipe {f.rise[bank]} else {0.0})
         let a=if f.ready {f.rays[k]} else {target}
         a.slope=(target.delay-a.delay)*step
         a.dl=(target.low-a.low)*step
@@ -183,7 +183,7 @@ test "aperture and axial quadrupole have different broadside radiation" {
     assert disk_pattern(0.0)==1.0
     assert std.f64.abs(disk_pattern(3.831706))<0.00001
     let c=default_pass()
-    let pipe=emitter_ray(c,true,0.0,0.0,0,0,false,(0.82-0.09,5.0),(1.0,0.0),0.026,0.2)
-    let jet=emitter_ray(c,true,0.0,0.0,1,0,false,(0.82-0.09+0.104,5.0),(1.0,0.0),0.026,0.2)
+    let pipe=emitter_ray(c,true,0.0,0.0,0,0,false,(0.82-0.09,5.0),(1.0,0.0),0.026,0.2,0.0)
+    let jet=emitter_ray(c,true,0.0,0.0,1,0,false,(0.82-0.09+0.104,5.0),(1.0,0.0),0.026,0.2,0.0)
     assert pipe.low>pipe.high && std.f64.abs(jet.low)<1e-9
 }

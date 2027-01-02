@@ -55,7 +55,7 @@ fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,red
     // Slip can put the connected gearbox at redline before road speed
     // reaches the nominal shift point. Do not upshift on a clutch flare.
     let shaft=(d.velocity+d.axle.input)*30.0*ratio(d.gear,d.vehicle)/(PI*d.radius*redline)
-    if d.gear<6 && pedal>0.0 && std.num.max(speed,shaft)>=up {
+    if d.gear<top_gear(d.vehicle) && pedal>0.0 && std.num.max(speed,shaft)>=up {
         select_gear(mut d,1,redline)
     } else if d.gear>1 && speed<down {
         let lower=wheel_rpm*ratio(d.gear-1,d.vehicle)/redline
@@ -65,12 +65,12 @@ fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,red
 }
 
 test "automatic shift points follow road speed, gearing, throttle and redline" {
-    let vehicles:Vec<Vehicle>=[.Standard,.M3,.Lfa,.Mt10,.Gallardo,.S1000r,.S1000rr,.S1e2]
+    let vehicles:Vec<Vehicle>=[.Standard,.M3,.Lfa,.Mt10,.Gallardo,.S1000r,.S1000rr,.S1e2,.F2004]
     for i in 0..vehicles.len() {
         let d=parked(vehicles[i])
         let mode=manual_shifts()
         let limit=7600.0+400.0*i.to_f64()
-        for gear in 1..7 {
+        for gear in 1..(top_gear(d.vehicle)+1) {
             d.gear=gear
             d.shift=0.0
             let vmax=limit*PI*d.radius/(30.0*ratio(gear,d.vehicle))
@@ -78,7 +78,7 @@ test "automatic shift points follow road speed, gearing, throttle and redline" {
             let _full=shift_controls(mut mode,mut d,true,2,limit)
             assert d.gear==gear
             let _light=shift_controls(mut mode,mut d,true,1,limit)
-            let next=if gear<6 {gear+1} else {gear}
+            let next=if gear<top_gear(d.vehicle) {gear+1} else {gear}
             assert d.gear==next
             d.shift=0.0
             let _steady=shift_controls(mut mode,mut d,true,1,limit)

@@ -93,7 +93,7 @@ The plot samples estimated crank torque (Nm) and mechanical horsepower against R
 
 ### Switch engines while driving
 
-Click **Engine library** in the Blood dashboard. Filter by **Cars** or **Motorcycles**, or choose **All** to see all eleven engines. Click a card to switch and return to driving. **Back** or **Esc** returns without switching. The active engine is marked in the library.
+Click **Engine library** in the Blood dashboard. Filter by **Cars** or **Motorcycles**, or choose **All** to see all twelve engines. Click a card to switch and return to driving. **Back** or **Esc** returns without switching. The active engine is marked in the library.
 
 The original Windows dashboard uses clickable engine tabs. Both dashboards start on the V12 by default. Engine selection has no keyboard shortcuts.
 
@@ -139,6 +139,12 @@ Launch `./rugir-ui.exe s1000r` or select the S 1000 R under **Motorcycles**. **F
 The scenario covers about 11.4â€“20.6 s on the report clock. It prescribes engine speed from the approximate plotted road speed, a nominal 0.3204 m rear tyre radius and the 1.652 Ã— 2.647 Ã— 2.647 first-gear reduction. It assumes no slip, full throttle followed by a lift near 107 km/h, and fuel cut on overrun. The prescribed run bypasses vehicle dynamics. Live mode uses the simulated drivetrain and can follow a different speed trace.
 
 The [BMW specification sheet, section 8](https://www.press.bmwgroup.com/hungary/article/attachment/T0153426HU/245771#page=16) matches the reference's 118 kW rating. It supplies the 80 Ã— 49.7 mm geometry, 12.0 compression ratio, valve diameters, gearbox ratios, tyre size and torque and power anchors. The single 96 mm equivalent throttle represents four 48 mm bodies. Valve timing, rod length, redline, pipe geometry, damping, rider mass and the rest of the torque curve are estimates. The near-exhaust distance is 0.5 m. Rugir does not model pannier reflections or calibrated microphone SPL.
+
+### Ferrari F2004
+
+Choose **Engine library > Cars > Ferrari F2004** or run `./rugir-ui.exe f2004`. Toggle automatic shifting with **A** and accelerate with **W**. In manual mode **E** selects the next gear and **Q** downshifts. The original dashboard supports `./rugir.exe live f2004`. For a high-speed pass, set the RPM in a copy of the flyby settings to 18000 and run `./rugir.exe flyby f2004 PASS.json OUT.wav`.
+
+The [F2004 specifications](https://mitorosso.com/f-2004/) inform the [Type 053-inspired preset](examples/v2/f2004.json), a naturally aspirated 3.0 L V10 with four valves per cylinder, seven forward ratios and a 605 kg car including driver. Each bank has five equal-length primaries and its own open outlet. The model assumes a shared-pin 90-degree crank with alternating 90 and 54 degree firing gaps. Cylinder IDs indicate firing sequence. Exact crank geometry, bore and stroke, cam events, structural modes, runner and exhaust dimensions, 4,000 RPM idle, 19,000 RPM limiter, torque curve, tyre grip, aero and circuit gearing are estimates. The existing valve model approximates the pneumatic valvetrain.
 
 ### Audi Sport quattro S1 E2
 
@@ -190,7 +196,7 @@ For the Lexus LFA-inspired V10, launch from the repository root with
 
 This preset loads [v10.json](examples/v2/v10.json) with the LFA's six transmission ratios, counter gear, final drive and 1,480 kg vehicle mass. Its 4.8 L V10 has an 88 mm bore, 79 mm stroke, 12:1 compression and a 9,000 RPM redline. Try shifting around 8,500 RPM. A simplified torque curve peaks at 480 Nm at 6,800 RPM. A traction limit controls wheel torque at launch.
 
-The [Lexus specifications](https://media.lexus.co.uk/lexus-lfa/) and [sound design notes](https://prensa.lexusauto.es/wp-content/uploads/2009/10/Dossier%20Lexus_LFA%20ingles.pdf#page=10) inform the preset. Each bank has five equal-length primaries. The live model opens the exhaust bypass and blends in a secondary intake resonance around 3,000 RPM. It retains separate bank outputs. The real car's shared silencer and three outlets are approximated. Cylinder IDs label alternating 72-degree firing events. Pipe dimensions, cam timing, effective tyre radius, inertia and acoustic gains are estimates.
+The [Lexus specifications](https://media.lexus.co.uk/lexus-lfa/) and [sound design notes](https://prensa.lexusauto.es/wp-content/uploads/2009/10/Dossier%20Lexus_LFA%20ingles.pdf#page=10) inform the preset. Each bank has five equal-length primaries. The live preset routes the two headers into a shared titanium silencer with three individually radiating tips. The bypass starts moving at 3,000 RPM. Two coupled intake volumes respond to runner pulses. See the [shared silencer and split tank](docs/live-audio.md#shared-silencer-and-split-tank) for assumptions and reusable settings. Cylinder IDs label alternating 72-degree firing events. Pipe dimensions, cam timing, effective tyre radius, inertia and acoustic gains are estimates.
 
 The v2 file works independently with the existing CLI. For example, `./rugir validate examples/v2/v10.json examples/v2/6500.json` checks an offline scenario. Passing the engine file directly to `live` uses the standard chassis and audio settings. Use `live lfa` for the matching drivetrain and intake tuning.
 

@@ -41,7 +41,7 @@ help:
 	@echo   make verify       Check, test, lint, build CLI and verify baseline
 	@echo   make verify-full  Also check contact physics and coupled drives
 	@echo   make clean        Remove built executables only
-	@echo Engines: i4 v6 v8 lfa v12 m3 mt10 gallardo s1000r s1000rr s1e2 or a v2 JSON path
+	@echo Engines: i4 v6 v8 lfa v12 m3 mt10 gallardo s1000r s1000rr s1e2 f2004 or a v2 JSON path
 
 build: cli
 cli: $(CLI)

@@ -1,15 +1,23 @@
 namespace rugir.coupled
 
 @derive(Copy, Eq)
-enum Vehicle { Standard, Lfa, M3, Mt10, Gallardo, S1000r, S1000rr, S1e2 }
+enum Vehicle { Standard, Lfa, M3, Mt10, Gallardo, S1000r, S1000rr, S1e2, F2004 }
 
 fn motorcycle(v:Vehicle) -> bool {v==.Mt10 || v==.S1000r || v==.S1000rr}
 
-fn idle_rpm(vehicle:Vehicle) -> f64 {if motorcycle(vehicle) {1300.0} else if vehicle==.S1e2 {1200.0} else if vehicle==.Gallardo {1000.0} else {950.0}}
+fn top_gear(v:Vehicle) -> u64 {if v==.F2004 {7} else {6}}
+
+fn idle_rpm(vehicle:Vehicle) -> f64 {if vehicle==.F2004 {4000.0} else if motorcycle(vehicle) {1300.0} else if vehicle==.S1e2 {1200.0} else if vehicle==.Gallardo {1000.0} else {950.0}}
 
 // Lexus LFA technical specifications include both a front counter gear
 // and final drive. The default uses F50 overall ratios (manual 1.8).
 fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
+    if vehicle==.F2004 {
+        // Estimated overall ratios for a medium-downforce circuit.
+        return if gear==1 {20.8} else if gear==2 {16.8} else if gear==3 {14.0}
+            else if gear==4 {12.1} else if gear==5 {10.65} else if gear==6 {9.5}
+            else if gear==7 {8.55} else {0.0}
+    }
     if vehicle==.S1e2 {
         let box=if gear==1 {28.0/8.0} else if gear==2 {25.0/11.0} else if gear==3 {29.0/17.0}
             else if gear==4 {29.0/22.0} else if gear==5 {26.0/25.0} else if gear==6 {24.0/27.0} else {0.0}
@@ -46,7 +54,7 @@ fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
 }
 
 // The first half of a shift opens the clutch, the second restores its capacity.
-fn clutch_ramp(vehicle:Vehicle) -> f64 {if motorcycle(vehicle) {0.05} else {0.13}}
+fn clutch_ramp(vehicle:Vehicle) -> f64 {if vehicle==.F2004 {0.02} else if motorcycle(vehicle) {0.05} else {0.13}}
 
 @derive(Copy, Eq)
 enum Clutch { Auto, Open, Releasing }
@@ -64,7 +72,7 @@ struct Drive {
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
-    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Mt10 => 0.314, .S1000r => 0.3204, .S1000rr => 0.3204, .Gallardo => 0.324, .S1e2 => 0.315 }
+    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Mt10 => 0.314, .S1000r => 0.3204, .S1000rr => 0.3204, .Gallardo => 0.324, .F2004 => 0.325, .S1e2 => 0.315 }
     Drive {axle:still_axle(),clutch:.Auto,quick:.Off,assist:vehicle==.Mt10,duration:0.0,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
@@ -122,13 +130,13 @@ fn select_gear(mut d:Drive, command:i32, redline:f64) {
     }
     if d.shift>0.0 {return}
     let next=d.gear
-    if command==1 && next<6 {next+=1}
+    if command==1 && next<top_gear(d.vehicle) {next+=1}
     if command==2 && next>0 {next-=1}
     if next==d.gear {return}
     // Re-entering from neutral at speed must not leave the driver stuck
     // behind a blocked first gear. Pick the lowest permissible ratio.
     if d.gear==0 {
-        while next<6 && d.velocity*ratio(next,d.vehicle)/d.radius*30.0/PI>redline {next+=1}
+        while next<top_gear(d.vehicle) && d.velocity*ratio(next,d.vehicle)/d.radius*30.0/PI>redline {next+=1}
     }
     if d.velocity*ratio(next,d.vehicle)/d.radius*30.0/PI>redline {
         d.blocked=0.7
@@ -251,6 +259,9 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
         .S1000rr => rr_torque(r.rpm)+loss,
         .S1000r => s1000r_torque(r.rpm)+loss,
         .Mt10 => mt10_torque(r.rpm)+loss,
+        // Approximate net torque, 333 Nm at 18,800 rpm gives 656 kW.
+        .F2004 => loss+if r.rpm<15000.0 {205.0+145.0*r.rpm/15000.0}
+            else {350.0-17.0*(r.rpm-15000.0)/3800.0},
         .S1e2 => 1160000.0*swept/(4.0*PI),
         .Standard => 1160000.0*swept/(4.0*PI)*(1.0-0.85*x*x)
     }
@@ -259,11 +270,13 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
     let governor=(1.0-coast)*loss
     // The MT-10 includes a 75 kg rider on the 212 kg bike.
     let vehicle_mass=match d.vehicle {
-        .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Mt10 => 287.0, .S1000r => 282.0, .S1000rr => 277.0, .Gallardo => 1615.0, .S1e2 => 1090.0
+        .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Mt10 => 287.0, .S1000r => 282.0, .S1000rr => 277.0, .Gallardo => 1615.0, .F2004 => 605.0, .S1e2 => 1090.0
     }
     // Approximate AWD as one driven axle with the full normal load.
     let traction=vehicle_mass*9.81*1.2
-    let grip=if d.vehicle==.Gallardo || d.vehicle==.S1e2 {traction} else {traction*0.58/(1.0-1.2*0.18)}
+    // Estimated rear load share and downforce area in square metres.
+    let grip=if d.vehicle==.F2004 {1.6*(0.62*vehicle_mass*9.81+0.55*0.5*1.2*3.0*d.velocity*d.velocity)}
+        else if d.vehicle==.Gallardo || d.vehicle==.S1e2 {traction} else {traction*0.58/(1.0-1.2*0.18)}
     r.firing=firing_fraction(mut r,e,torque,loss,p.ecu.map.softness)
     if p.ecu.launch && (k==0.0 || d.clutch==.Open) {
         let target=p.ecu.map.launch*e.redline_rpm
@@ -303,7 +316,7 @@ fn advance_drive(mut r:Rev,mut d:Drive,e:Engine,pedal:f64,swept:f64,mut p:PowerU
     let hub_inertia=if bike {0.28} else {1.2}
     let wheel_inertia=if bike {1.05} else {4.4}
     let mass=vehicle_mass+(hub_inertia+wheel_inertia)/(d.radius*d.radius)
-    let drag_area=if bike {0.47} else {0.65}
+    let drag_area=if d.vehicle==.F2004 {1.05} else if bike {0.47} else {0.65}
     let road=vehicle_mass*9.81*0.013+0.5*1.2*drag_area*d.velocity*d.velocity
     let brake=if d.braking {vehicle_mass*9.81*0.94} else {0.0}
     // Integrate the two rotating masses first. Refer their inertias
@@ -350,7 +363,7 @@ test "every live preset can hold redline, recover and leave the limiter on lift"
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
-        assert s.engines.len()==11
+        assert s.engines.len()==12
         for i in 0..s.engines.len() {
             let e=s.engines[i]
             let d=parked(s.motors[i].road.vehicle)

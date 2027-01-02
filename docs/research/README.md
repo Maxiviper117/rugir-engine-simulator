@@ -21,6 +21,9 @@ Dates use the development machine's local calendar (UTC+02:00 for the January se
 | 2027-01-01 | [M3 GTR high-frequency sensitivity](2027-01-01-gtr-rate.md) | The dry exhaust changes most near 4,600 RPM. Tests implicate bidirectional nonlinear transport and numerical diffusion. |
 | 2027-01-01 | [Second-order live waves](2027-01-01-second-order.md) | Less numerical diffusion in the GTR sweep. F50 and LFA high-band sensitivity increased. |
 | 2027-01-01 | [F50 and LFA overrun](2027-01-01-overrun-rate.md) | Downstream pressure reconstruction accounts for much of the upper-band rate difference. |
+| 2027-01-01 | [F50 rasp origin and solver experiments](2027-01-01-rasp-origin.md) | The old solver creates false treble on a smooth pulse. The current solver loses some real steepening. |
+| 2027-01-01 | [Curvature-aware wave transport](2027-01-01-curvature.md) | The upper-band rate gap shrank on all 11 live presets. Includes selective 2× and 4× trials. |
+| 2027-01-01 | [LFA silencer and intake](2027-01-01-lfa.md) | Shared outlets reduced the overrun swell and lowered the dry exhaust by 7 dB in second gear. |
 
 ## Reading the evidence
 

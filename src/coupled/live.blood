@@ -39,6 +39,7 @@ struct Rev {
 fn idle() -> Rev { Rev {rpm:950.0,plate:0.0,cut:false,firing:1.0,angle:0.0} }
 
 struct LiveEngine {
+    rear:Vec<RearBox>,
     turbo:Boost,
     stats:CycleStats, panel:Instruments, parts:Hardware, cams:Breathing, unit:PowerUnit, stage:Stage, master:Master, cycle:LiveCycle, cabin:Cabin, line:Driveline, road:Drive, shaft:Rev, pipes:Acoustics, sources:Vec<AcousticSource>,
     swept:f64, rng:Vec<u64>,
@@ -85,7 +86,7 @@ fn tuned_live(e:Engine,vehicle:Vehicle,v:Voice) -> LiveEngine {
     let cycle=reference_cycle(e)
     let unit=power_unit(e,cycle,vehicle)
     let inlet=airbox(e,v)
-    LiveEngine {stats:empty_stats(),panel:instruments(),parts:hardware(e),cams:breathing(e,vehicle),unit:move unit,stage:move stage,master:clean_master(),cycle:move cycle,cabin:new_cabin(v),line:quiet_driveline(),road:parked(vehicle),jets:move jets,primaries:move primaries,chambers:move chambers,travel:move travel,banks:move banks,crossover:false,manifold:0.0,shaft:shaft,pipes:setup_pipes(e),
+    LiveEngine {rear:[],stats:empty_stats(),panel:instruments(),parts:hardware(e),cams:breathing(e,vehicle),unit:move unit,stage:move stage,master:clean_master(),cycle:move cycle,cabin:new_cabin(v),line:quiet_driveline(),road:parked(vehicle),jets:move jets,primaries:move primaries,chambers:move chambers,travel:move travel,banks:move banks,crossover:false,manifold:0.0,shaft:shaft,pipes:setup_pipes(e),
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),

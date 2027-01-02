@@ -68,17 +68,21 @@ fn idle_target(mut s:Start,base:f64,load:f64) -> f64 {
     base*(1.0+s.idle)
 }
 
-test "all nine starters catch from rest and run up to a cold idle" {
+test "all preset starters catch from rest and run up to a cold idle" {
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let pcm=Vec.filled(2*LIVE_FRAMES,0.0)
         for i in 0..s.engines.len() {
             ignition_key(mut s.motors[i],false)
-            for k in 0..80 {live_block(s.engines[i],mut s.motors[i],0.0,mut pcm)}
+            // A racing idle stores more angular speed to shed and recover.
+            let high_idle=idle_rpm(s.motors[i].road.vehicle)>2000.0
+            let coast:u64=if high_idle {200} else {80}
+            let start:u64=if high_idle {300} else {170}
+            for k in 0..coast {live_block(s.engines[i],mut s.motors[i],0.0,mut pcm)}
             assert s.motors[i].shaft.rpm==0.0 && s.motors[i].unit.start.state==.Stopped
             ignition_key(mut s.motors[i],true)
-            for k in 0..170 {
+            for k in 0..start {
                 live_block(s.engines[i],mut s.motors[i],0.0,mut pcm)
                 if k==25 {assert bounded(s.motors[i].shaft.rpm,80.0,450.0)}
             }

@@ -3,7 +3,7 @@
 // Only the Blood window thread polls controls and reads this snapshot.
 // Audio publication keeps using the existing atomics and try-lock.
 static volatile LONG dash_ready, dash_stop, dash_done;
-static int32_t snapshot[288];
+static int32_t snapshot[292];
 static bool library_open;
 
 // Slot IDs stay stable even when a preset fails to load. Only the host
@@ -37,7 +37,7 @@ void rugir_dash_stop(void) {
 void rugir_dash_done(void) { InterlockedExchange(&dash_done,1); }
 
 int32_t rugir_dash_get(uint64_t i) {
-    return i<288 ? snapshot[i] : 0;
+    return i<292 ? snapshot[i] : 0;
 }
 
 void rugir_dash_press(int32_t code) {
@@ -135,7 +135,7 @@ int32_t rugir_dash_poll(void) {
     if (snapshot[267]>engines[a].redline) snapshot[267]=engines[a].redline;
     snapshot[276]=read_state(&fly_remaining);
     if (snapshot[276]) snapshot[9]=3;
-    for (int i=0;i<engine_count;i++) snapshot[252+engines[i].slot]=engines[i].redline;
+    for (int i=0;i<engine_count;i++) snapshot[276+engines[i].slot]=engines[i].redline;
     AcquireSRWLockShared(&dyno_lock);
     for (int i=0;i<TELEMETRY;i++) snapshot[64+i]=(int32_t)lround(telemetry[i]);
     ReleaseSRWLockShared(&dyno_lock);
