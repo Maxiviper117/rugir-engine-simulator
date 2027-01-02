@@ -38,7 +38,10 @@ fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,red
     // a kickdown cannot immediately trigger an upshift.
     let up=0.47+0.47*pedal
     let down=0.23+0.32*pedal
-    if d.gear<6 && pedal>0.0 && speed>=up {
+    // Slip can put the connected gearbox at redline before road speed
+    // reaches the nominal shift point. Do not upshift on a clutch flare.
+    let shaft=(d.velocity+d.axle.input)*30.0*ratio(d.gear,d.vehicle)/(PI*d.radius*redline)
+    if d.gear<6 && pedal>0.0 && std.num.max(speed,shaft)>=up {
         select_gear(mut d,1,redline)
     } else if d.gear>1 && speed<down {
         let lower=wheel_rpm*ratio(d.gear-1,d.vehicle)/redline
