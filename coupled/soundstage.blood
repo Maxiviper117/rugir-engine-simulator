@@ -9,7 +9,7 @@ struct Stage {
     gain:Vec<f64>, target:Vec<f64>, stems:Vec<f64>,
     position:i32, room:i32, bay:f64, tail:f64, tunnel:f64, garage:f64, pass:f64,
     bore:Tunnel, garage_l:Vec<f64>, garage_r:Vec<f64>,
-    history:Vec<f64>, cursor:u64, valid:u64, oval:Oval, wind:f64, seed:u64
+    history:Vec<f64>, cursor:u64, valid:u64, oval:Oval, seed:u64
 }
 
 fn open_air() -> Stage {
@@ -18,7 +18,7 @@ fn open_air() -> Stage {
         position:0,room:0,bay:0.0,tail:0.0,tunnel:0.0,garage:0.0,pass:0.0,
         bore:new_tunnel(),
         garage_l:Vec.filled(653,0.0),garage_r:Vec.filled(941,0.0),
-        history:Vec.filled(HISTORY,0.0),cursor:0,valid:0,oval:starting_grid(),wind:0.0,seed:8323}
+        history:Vec.filled(HISTORY,0.0),cursor:0,valid:0,oval:starting_grid(),seed:8323}
 }
 
 fn set_scene(mut s:Stage,position:i32,room:i32) {
@@ -62,11 +62,7 @@ fn spatial(mut s:Stage,dry:(f64,f64),speed:f64,at:u64) -> (f64,f64) {
 
 fn surface(mut s:Stage,d:Drive) -> f64 {
     let noise=live_noise(mut s.seed)
-    let skid=0.032*clamp(std.f64.abs(d.axle.spin)*0.15,0.0,1.0)*noise
-    if d.vehicle==.Mt10 {return skid}
-    s.wind+=0.08*(noise-s.wind)
-    let road=clamp(d.velocity/75.0,0.0,1.0)
-    0.11*s.wind*road+skid
+    0.032*clamp(std.f64.abs(d.axle.spin)*0.15,0.0,1.0)*noise
 }
 
 fn stem(mut s:Stage,at:u64,i:u64,x:f64) -> f64 {
@@ -126,7 +122,7 @@ test "tunnel reflections arrive separately and diffuse into a fading tail" {
     }
 }
 
-test "MT-10 road stem only carries tyre slip, even at speed" {
+test "speed alone produces no surface noise on bikes or cars" {
     let s=open_air()
     let d=parked(.Mt10)
     d.velocity=45.0
@@ -143,5 +139,5 @@ test "MT-10 road stem only carries tyre slip, even at speed" {
     let car=parked(.Standard)
     car.velocity=d.velocity
     let road=surface(mut s,car)
-    assert std.f64.abs(road)>0.0
+    assert road==0.0
 }

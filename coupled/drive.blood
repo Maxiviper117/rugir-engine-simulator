@@ -38,22 +38,18 @@ enum Clutch { Auto, Open, Releasing }
 @derive(Copy, Eq)
 enum QuickShift { Off, Up, Down }
 
-// Estimated total assist times, including the unloaded gear change.
-const QS_UP_S:f64=0.060
-const QS_DOWN_S:f64=0.075
-
 // Level road, using the vehicle parameters of examples/v2/third.json.
 const EFFICIENCY:f64=0.93
 
 @derive(Copy)
 struct Drive {
-    vehicle:Vehicle, braking:bool, clutch:Clutch, quick:QuickShift, radius:f64,
+    vehicle:Vehicle, braking:bool, clutch:Clutch, quick:QuickShift, assist:bool, duration:f64, radius:f64,
     axle:Axle, transmitted_nm:f64, gear:u64, velocity:f64, load:f64, shift:f64, blocked:f64
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
     let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326, .Mt10 => 0.314 }
-    Drive {axle:still_axle(),clutch:.Auto,quick:.Off,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
+    Drive {axle:still_axle(),clutch:.Auto,quick:.Off,assist:vehicle==.Mt10,duration:0.0,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
 
@@ -77,7 +73,24 @@ fn clutch_open(d:Drive) -> bool {
 // The clutch stays engaged while the gearbox dogs briefly carry no torque.
 // Leave more time for the crank to spin up into a lower ratio.
 fn between_gears(d:Drive) -> bool {
-    (d.quick==.Up && d.shift>QS_UP_S-0.012) || (d.quick==.Down && d.shift>QS_DOWN_S-0.045)
+    (d.quick==.Up && d.shift>0.80*d.duration) || (d.quick==.Down && d.shift>0.40*d.duration)
+}
+
+// Reduce the interruption at high speed and in close ratios. Heavy load
+// needs more unloading time. Latch the duration before torque falls away.
+fn assist_time(d:Drive,old:u64,rpm:f64,limit:f64) -> f64 {
+    let gap=std.f64.abs(ratio(d.gear,d.vehicle)/ratio(old,d.vehicle)-1.0)
+    let load=clamp(std.f64.abs(d.transmitted_nm)/(if d.vehicle==.Mt10 {110.0} else {400.0}),0.0,1.0)
+    let base=if d.vehicle==.Mt10 {0.038} else {0.050}
+    let travel=if d.gear<old {0.022+0.08*gap} else {0.045*gap}
+    base+travel+0.019*(1.0-clamp(rpm/limit,0.0,1.0))+0.014*load
+}
+
+// The same torque ramp drives the crank and the next cylinder charges.
+fn shift_power(d:Drive) -> f64 {
+    if d.quick!=.Up || d.duration<=0.0 {return 1.0}
+    let x=clamp(1.0-d.shift/(0.24*d.duration),0.0,1.0)
+    x*x*(3.0-2.0*x)
 }
 
 // Commands are single key-down events. Never select a gear that would
@@ -139,6 +152,28 @@ fn mt10_torque(rpm:f64) -> f64 {
     else {112.0-10.7*(rpm-9000.0)/2500.0}
 }
 
+// The road model integrates mean torque. The cylinder model delivers the
+// same fraction as whole firing events, retaining compression on skips.
+fn firing_fraction(mut r:Rev,e:Engine,torque:f64,loss:f64) -> f64 {
+    let gap=e.redline_rpm-r.rpm
+    let band=e.crankshaft.limiter_hysteresis_rpm
+    if gap<=0.0 {
+        r.cut=true
+        return 0.0
+    }
+    if gap>=band {r.cut=false}
+    if r.cut {
+        // Feed a few cylinders back in on the way down. Keep mean torque
+        // below friction so a free crank always reaches the resume point.
+        return 0.76*(gap/band)*clamp(loss/torque,0.0,1.0)
+    }
+    // Keep the approach above the automatic upshift point even for a
+    // custom engine with a very wide hysteresis band.
+    let width=std.num.min(band,0.035*e.redline_rpm)
+    if gap>=width {return 1.0}
+    1.0-0.35*(1.0-gap/width)*r.plate
+}
+
 // Integrate crank and vehicle separately, then apply the torque that would
 // synchronize their speeds in one step, capped by clutch and tyre grip.
 fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
@@ -152,13 +187,11 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let bike=d.vehicle==.Mt10
     let restore=if bike {0.035} else if d.vehicle==.Gtr {0.06} else {0.10}
     let matching=d.quick==.Off && d.clutch==.Auto && d.shift>restore
-    let blip=d.quick==.Down && d.shift>0.015
+    let blip=d.quick==.Down && d.shift>0.20*d.duration
     let request=if blip {clamp((sync-r.rpm)/650.0,0.0,1.0)}
         else if matching {clamp((sync-r.rpm)/1400.0,0.0,0.85)} else {pedal}
     let response=if d.quick==.Down {0.003} else if matching && request<r.plate {0.0025} else {0.00055}
     r.plate+=(request-r.plate)*response
-    if r.rpm>=e.redline_rpm {r.cut=true}
-    if r.rpm<=e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm {r.cut=false}
     let speed=r.rpm*PI/30.0
     let loss=e.crankshaft.friction_nm+e.crankshaft.viscous_nm_per_rad_s*speed
     let x=r.rpm/e.redline_rpm-0.72
@@ -179,8 +212,15 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
         .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Gtr => 1250.0, .Mt10 => 287.0
     }
     let grip=vehicle_mass*9.81*1.2*0.58/(1.0-1.2*0.18)
-    let drive=if r.cut || d.quick==.Up {0.0} else {r.plate*torque+(1.0-r.plate)*governor}
-    let drag=loss+coast*(1.0-r.plate)*(if bike {7.0} else {22.0})
+    r.firing=firing_fraction(mut r,e,torque,loss)
+    let drive=r.firing*shift_power(d)*(r.plate*torque+(1.0-r.plate)*governor)
+    // Four-stroke pumping work per revolution, increasing with piston
+    // speed and throttle restriction. Preserve the free-rev coast curve.
+    let coupled_drag=k>0.0 && !clutch_open(d) && !between_gears(d)
+    let pumping=if coupled_drag {
+        swept*e.intake.ambient_pa/(4.0*PI)*(0.49+0.36*clamp(r.rpm/e.redline_rpm,0.0,1.0))
+    } else if bike {7.0} else {22.0}
+    let drag=loss+coast*(1.0-r.plate)*pumping
     // With a short first gear the tyres can reach their grip limit
     // before the clutch locks. Trim engine torque to prevent a sustained
     // unloaded flare while the wheels are still catching up.
@@ -234,6 +274,42 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     // available full-throttle torque. Filter out clutch engagement spikes.
     let load=clamp(clutch/std.num.max(1.0,torque-loss),0.0,r.plate)
     d.load+=0.0008*(load-d.load)
+}
+
+test "every live preset can hold redline, recover and leave the limiter on lift" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/i4.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        assert s.engines.len()==8
+        for i in 0..s.engines.len() {
+            let e=s.engines[i]
+            let d=parked(s.motors[i].road.vehicle)
+            let r=idle()
+            let resume=e.redline_rpm-e.crankshaft.limiter_hysteresis_rpm
+            r.rpm=resume
+            r.plate=1.0
+            let hits:u64=0
+            let partial=false
+            for j in 0..28800 {
+                let before=r.rpm
+                advance_drive(mut r,mut d,e,1.0,s.motors[i].swept)
+                assert bounded(r.rpm,resume-1.0,e.redline_rpm+1.0)
+                assert bounded(r.firing,0.0,1.0)
+                if before>=e.redline_rpm {
+                    assert r.cut && r.firing==0.0
+                    hits+=1
+                } else if before<=resume {
+                    assert !r.cut && r.firing==1.0
+                } else if r.cut {
+                    assert r.rpm<before
+                    if r.firing>0.0 {partial=true}
+                } else {assert r.firing<1.0}
+            }
+            assert hits>=2 && partial
+            for j in 0..12000 {advance_drive(mut r,mut d,e,0.0,s.motors[i].swept)}
+            assert r.rpm<resume && !r.cut && r.firing==1.0
+        }
+    }
 }
 
 test "manual clutch disconnects both drive and engine braking, then ramps torque back in" {

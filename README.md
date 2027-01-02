@@ -45,7 +45,7 @@ The assist follows the [MT-10 owner's manual](https://www.yamahacity.com.au/pub/
 
 The [CP4](examples/v2/mt10.json) fires at 0°, 270°, 450° and 540° in each 720° cycle. The [uneven firing intervals](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/MT10/Factsheets/2020-MT10_sr-Latn-RS.pdf#page=3) give the four pulses their distinctive rhythm as they travel down separate headers into one collector. Compare it with the evenly spaced inline-four on **1** at idle.
 
-The 2022-inspired preset uses [Yamaha's engine and transmission specifications](https://www.yamaha-motor.co.jp/mc/lineup/mt-10/spec.html) and an estimated torque curve through 112 Nm at 9,000 RPM and 122 kW at 11,500 RPM. The simulation assumes a 75 kg rider, a 1,300 RPM idle, a 12,000 RPM limit, a 60 ms quickshift cut and a 75 ms downshift assist. Valve timing, pipe dimensions, inertia and [intake tuning](examples/live/mt10.json) are estimates.
+The 2022-inspired preset uses [Yamaha's engine and transmission specifications](https://www.yamaha-motor.co.jp/mc/lineup/mt-10/spec.html) and an estimated torque curve through 112 Nm at 9,000 RPM and 122 kW at 11,500 RPM. The simulation assumes a 75 kg rider, a 1,300 RPM idle and a 12,000 RPM limit. Valve timing, pipe dimensions, inertia and [intake tuning](examples/live/mt10.json) are estimates.
 
 ### BMW E46 M3 preset
 
@@ -98,7 +98,7 @@ Drag the seven level controls or press **Home** to restore unity. Levels follow 
 Press **R** or click **Record master + stems** to start and stop a take. The app writes a new directory under `results/live-*` with eight synchronized 48 kHz stereo float32 WAVs. Closing the window also finishes the take. For a quick test, run `./rugir.exe live gtr`, tap **A**, **C** and **R**, then hold **W**. Tap **B** to enter the tunnel, lift off and stop with **R**.
 
 - `master.wav` captures the processed stereo mix before monitor volume. Even at 0% monitor volume, the recording and meters stay active.
-- `exhaust.wav`, `intake.wav`, `mechanical.wav`, `gearbox.wav`, `differential.wav` and `road.wav` are dry, pre-fader sources. Their float peaks can exceed ±1. Lower import gain before integer conversion or playback. The GTR has the additional straight-cut mesh and differential tones.
+- `exhaust.wav`, `intake.wav`, `mechanical.wav`, `gearbox.wav`, `differential.wav` and `road.wav` are dry, pre-fader sources. Their float peaks can exceed ±1. Lower import gain before integer conversion or playback. All presets omit wind noise. Road carries tyre slip and, on the GTR, driveline vibration. The GTR also has straight-cut mesh and differential tones.
 - `environment.wav` contains the stereo effect return before its fader. A dry open road can produce a silent return. Summing these stems will differ from the master because microphone filters, faders, distance, DC removal and linked limiting affect the master.
 
 Allow about 184 MB per minute. A separate writer drains a bounded queue. An I/O error or a full queue stops recording and shows an error while playback continues. Check free space and restart the app after an error. Long takes stop automatically near the WAV size limit (about three hours).
@@ -108,6 +108,8 @@ See [live audio design and checks](docs/live-audio.md) for the simulation assump
 ### Keyboard controls
 
 Press **A** or click **Manual** or **Automatic** to switch modes while driving. The setting stays with you across engine changes.
+
+Press **K** to switch the quickshifter on or off for the selected engine. Rugir remembers each setting for the session. It starts on for the MT-10 and off for the cars. You can use it in manual or automatic mode. Hold **W** through an upshift or lift and tap **Q** for a downshift blip. An assisted shift varies with RPM, transmitted torque and the gap between ratios. Hold **Shift** to bypass the assist.
 
 **Manual** is the default. Start in neutral. Tap **E** for first gear, hold **W** and tap **E** again around 7,500 RPM. You can keep the throttle held through each shift. The clutch works automatically unless you hold **Shift**. Hold **Space** to stop and tap **N** to free-rev again.
 
@@ -124,6 +126,7 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 | R | Start or finish a master and stems recording |
 | Home | Reset all seven faders |
 | A | Toggle manual or automatic shifting |
+| K | Toggle quickshifter for this engine |
 | E / Q | Shift up / down one gear |
 | Hold Shift | Press the clutch pedal to free-rev in gear. Release to re-engage drive. |
 | N | Select neutral |
@@ -141,7 +144,9 @@ For a manual launch, hold **Shift**, tap **E** for first, raise RPM with **W**, 
 
 With the automatic clutch, shifts at speed take about 0.16 seconds in the GTR and 0.26 seconds in the other cars. The engine briefly lifts on an upshift and blips on a downshift. A downshift that would exceed redline flashes **SHIFT BLOCKED** and leaves the current gear engaged. From neutral at speed, **E** picks the lowest gear that fits below redline. The simulator models forward motion only.
 
-Live mode uses a 950 RPM idle governor, an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
+Hold **W** in neutral or stay in a manual gear to hear the live rev limiter. When **LIMITER** lights up, Rugir starts skipping individual firings. At `redline_rpm` it cuts all new charges. As RPM falls, a few cylinders resume firing before full power returns at `redline_rpm` minus `crankshaft.limiter_hysteresis_rpm`. Skipped cylinders still compress and pump air. The bounce rate depends on crank inertia, friction and load. This is a shared simulation of limiter behavior, with no factory ECU calibration.
+
+Live mode uses a 950 RPM idle governor (1,300 RPM on the MT-10), an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
 
 By default each bank has its own collector, silencer, bypass valve and acoustic delays. The two virtual microphones hear both outlets with different travel times and levels. Intake and mechanical sound are shared. Adjust each bank's `microphone_distance_m` and `pan` in the v2 engine JSON to change the stereo image. The bypass responds to throttle and RPM. Its timing and the resonances are approximations tuned by ear.
 

@@ -100,8 +100,15 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].line=quiet_driveline()
     s.motors[next].whine=quiet_gears()
     s.motors[next].road=d
-    s.motors[next].shaft=Rev {rpm:rpm,plate:shaft.plate,cut:false,angle:shaft.angle}
+    s.motors[next].shaft=Rev {rpm:rpm,plate:shaft.plate,cut:false,firing:1.0,angle:shaft.angle}
     s.motors[next].manifold=s.motors[s.active].manifold
+    // Stored wall heat belongs to the engine, but an old shift or lift
+    // must not release its remaining fuel after a later switch back.
+    s.motors[next].cycle.firing_error=0.0
+    s.motors[next].cycle.restart=0.0
+    s.motors[next].cycle.deposits=0.0
+    s.motors[next].cycle.film=0.0
+    s.motors[next].cycle.oxygen=0.0
     s.motors[next].cycle.cut=s.motors[s.active].cycle.cut
     s.motors[next].cycle.cut_progress=s.motors[s.active].cycle.cut_progress
     s.previous=s.active
@@ -112,15 +119,19 @@ fn switch_to(mut s:Selector, next:u64) {
 fn selected_block(mut s:Selector, input:i32, mut pcm:Vec<f64>) {
     // The host keeps the latest choice latched, so rapid clicks settle on
     // the last selection once the current transition has completed.
-    // Decimal fields from rugir_live_input: room, auto, clutch, view, engine, shift, pedal.
-    let room=input/1000000
+    // Decimal fields from rugir_live_input: quickshift override, room, auto, clutch, view, engine, shift, pedal.
+    let room=(input/1000000)%10
     let automatic=(input/100000)%10==1
     let held=(input/10000)%10==1
     let position=(input/1000)%10
     let cockpit=position==1
     if held {clutch_pedal(mut s.motors[s.active].road,true)}
-    switch_to(mut s,((input/100)%10).to_u64())
+    let selected=((input/100)%10).to_u64()
+    switch_to(mut s,selected)
     let a=s.active
+    if selected==a {
+        s.motors[a].road.assist=(s.motors[a].road.vehicle==.Mt10)!=(input/10000000==1)
+    }
     set_scene(mut s.motors[a].stage,position,room)
     s.motors[a].cabin.inside=cockpit
     let rpm=s.motors[a].shaft.rpm
@@ -187,7 +198,7 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
             else if d.quick==.Up {6} else if d.quick==.Down {7}
             else if d.braking {2} else if d.shift>0.0 {1} else if s.gearbox.neutral {5} else {0}
         if LiveHost.write(pcm.view_of(),s.motors[s.active].stage.stems.view_of(),
-            r.rpm,r.plate,r.cut,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
+            r.rpm,r.plate,r.firing<1.0,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
             std.sys.Stdio.eprintln("Live audio playback failed")
             return 3
         }
@@ -308,5 +319,41 @@ test "MT-10 uses uneven CP4 firing, one outlet and the six-speed chain drive" {
         }
         assert s.motors[a].road.gear>=2 && s.motors[a].road.velocity>30.0
         assert s.motors[a].cabin.mix==1.0
+    }
+}
+
+test "quickshift override works on every preset without changing the listening space" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/i4.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        let choices:Vec<i32>=[0,1,2,3,4,5,6,7]
+        for j in 0..choices.len() {
+            let i=choices[j].to_u64()
+            let key=choices[j]*100+1000000
+            let override:i32=if i==7 {0} else {10000000}
+            for k in 0..8 {selected_block(mut s,key+override,mut pcm)}
+            assert s.active==i && s.motors[i].road.assist
+            assert s.motors[i].stage.room==1
+            let d=parked(s.motors[i].road.vehicle)
+            d.gear=2
+            d.velocity=22.0
+            s.motors[i].road=d
+            s.motors[i].shaft.rpm=d.velocity*ratio(2,d.vehicle)*30.0/(PI*d.radius)
+            for k in 0..10 {selected_block(mut s,key+override+2,mut pcm)}
+            selected_block(mut s,key+override+12,mut pcm)
+            assert s.motors[i].road.quick==.Up && s.motors[i].road.gear==3
+            for k in 0..15 {
+                selected_block(mut s,key+override+2,mut pcm)
+                for h in 0..pcm.len() {assert bounded(pcm[h],-0.941,0.941)}
+            }
+            assert s.motors[i].road.quick==.Off
+            selected_block(mut s,key+override+20,mut pcm)
+            assert s.motors[i].road.quick==.Down && s.motors[i].road.gear==2
+            for k in 0..15 {selected_block(mut s,key+override,mut pcm)}
+            selected_block(mut s,key+10000000-override+12,mut pcm)
+            assert !s.motors[i].road.assist && s.motors[i].road.quick==.Off
+            assert clutch_open(s.motors[i].road)
+        }
     }
 }
