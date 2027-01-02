@@ -182,7 +182,8 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
         let r=s.motors[s.active].shaft
         let state:i32=if d.blocked>0.0 {3} else if d.clutch==.Open {4}
             else if d.braking {2} else if d.shift>0.0 {1} else if s.gearbox.neutral {5} else {0}
-        if LiveHost.write(pcm.view_of(),r.rpm,r.plate,r.cut,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
+        if LiveHost.write(pcm.view_of(),s.motors[s.active].stage.stems.view_of(),
+            r.rpm,r.plate,r.cut,d.gear,3.6*d.velocity,d.load,state,s.active)!=0 {
             std.sys.Stdio.eprintln("Live audio playback failed")
             return 3
         }
