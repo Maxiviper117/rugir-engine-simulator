@@ -1,0 +1,44 @@
+namespace rugir.coupled
+
+@derive(Copy)
+struct Master {
+    dc_l:f64, dc_r:f64, prev_l:f64, prev_r:f64, last_l:f64, last_r:f64, peak:f64
+}
+
+fn clean_master() -> Master {
+    Master {dc_l:0.0,dc_r:0.0,prev_l:0.0,prev_r:0.0,last_l:0.0,last_r:0.0,peak:0.0}
+}
+
+// Peak follower with instantaneous attack and a 65 ms release at 96 kHz.
+// A single gain preserves channel balance through a hot transient.
+fn linked(mut m:Master,l:f64,r:f64) -> (f64,f64) {
+    m.peak=std.num.max(m.peak*0.99984,std.num.max(std.f64.abs(l),std.f64.abs(r)))
+    let g=0.94/std.num.max(0.94,m.peak)
+    (g*l,g*r)
+}
+
+// DC rejection at 12 Hz, then 2x linear interpolation around the nonlinear
+// stage and a three-tap low pass before returning to the device rate.
+fn master_out(mut m:Master,x:(f64,f64)) -> (f64,f64) {
+    m.dc_l+=0.00157*(x.0-m.dc_l)
+    m.dc_r+=0.00157*(x.1-m.dc_r)
+    let l=x.0-m.dc_l
+    let r=x.1-m.dc_r
+    let mid=linked(mut m,(l+m.prev_l)*0.5,(r+m.prev_r)*0.5)
+    let end=linked(mut m,l,r)
+    let out=(0.25*(m.last_l+2.0*mid.0+end.0),0.25*(m.last_r+2.0*mid.1+end.1))
+    m.last_l=end.0
+    m.last_r=end.1
+    m.prev_l=l
+    m.prev_r=r
+    out
+}
+
+test "oversampled limiter preserves stereo ratio and rejects DC" {
+    let m=clean_master()
+    for i in 0..12000 {
+        let y=master_out(mut m,(3.0,-1.5))
+        assert bounded(y.0,-0.941,0.941) && std.f64.abs(y.0+2.0*y.1)<0.000001
+        if i==11999 {assert std.f64.abs(y.0)<0.00001}
+    }
+}

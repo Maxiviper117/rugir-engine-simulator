@@ -3,7 +3,7 @@ Package {
     src: "."
     entry: "rugir.main"
     ffi: Ffi {
-        symbols: ["rugir_live_add", "rugir_live_open", "rugir_live_input", "rugir_live_write", "rugir_live_close"]
+        symbols: ["rugir_live_add", "rugir_live_open", "rugir_live_input", "rugir_live_write", "rugir_live_oval", "rugir_live_close"]
         common: Link { c_sources: ["native/live.c"] }
         windows: Link { libs: ["winmm", "user32", "gdi32"] }
     }

@@ -97,6 +97,8 @@ Use the **Rugir Live** window with a Windows playback device that supports 48 kH
 | Hold Shift | Press the clutch pedal to free-rev in gear. Release to re-engage drive. |
 | N | Select neutral |
 | C | Switch between exterior and cockpit sound |
+| V | Cycle exterior, cockpit, engine bay and exhaust microphones |
+| B | Cycle open road, tunnel, garage and Trackside. Trackside loops around a 1.5 km oval at your driving speed. |
 | Space or Down | Brake, overriding the throttle |
 | Release the keys or switch windows | Lift off and coast in gear, or return to idle in neutral |
 | − / + | Adjust playback volume in 5% steps |
