@@ -28,15 +28,28 @@ Click a dashboard button or press its shortcut key. The default launch starts on
 | 5 | F50-inspired V12 |
 | M | BMW E46 M3 S54 inline-six |
 | G | BMW M3 GTR P60 race V8 with straight-cut gearbox whine |
+| Y | Yamaha MT-10 CP4 crossplane inline-four |
 | 6 | Custom launch file, when present |
 
 Switches preserve road speed, held controls and volume. If the current gear would exceed the incoming redline, Rugir moves up to a suitable gear or selects neutral if none fits. The sound crossfades for 70 ms. When you make several selections quickly, the latest choice takes effect after the current fade. With `--crossover`, only two-bank engines use the balance pipe.
 
-Rugir loads the presets from `examples/v2` at launch. Restart after editing their JSON. A directly loaded `v10.json` appears as **6 Custom** with the standard drivetrain, so you can compare it with **4 LFA V10**.
+Rugir loads the presets from `examples/v2` at launch. Restart after editing their JSON. A directly loaded `v10.json` appears as **6 File** with the standard drivetrain, so you can compare it with **4 LFA**.
+
+### Yamaha MT-10 preset
+
+Press **Y**, click **MT-10** or launch directly with `./rugir.exe live mt10`. Press **C** to switch between the exhaust outside and the stronger intake at the rider's ears. Tap **A** and hold **W** for a six-speed pull.
+
+For a manual quickshift, tap **E** to engage first, hold **W** and tap **E** again without lifting. Release **W** and tap **Q** to hear the rev-matching blip. **QS UP** and **QS DOWN** appear briefly on the dashboard. Automatic mode uses the same assist. Hold **Shift** to operate the clutch yourself.
+
+The assist follows the [MT-10 owner's manual](https://www.yamahacity.com.au/pub/4a02c700/editor-uploaded-file/B5Y-28199-21%20MT10.pdf#page=21) thresholds of 20 km/h and 2,100 RPM for upshifts or 2,000 RPM for downshifts. Slower changes and neutral use the existing clutch controls. Over-rev protection still blocks unsafe downshifts.
+
+The [CP4](examples/v2/mt10.json) fires at 0°, 270°, 450° and 540° in each 720° cycle. The [uneven firing intervals](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/MT10/Factsheets/2020-MT10_sr-Latn-RS.pdf#page=3) give the four pulses their distinctive rhythm as they travel down separate headers into one collector. Compare it with the evenly spaced inline-four on **1** at idle.
+
+The 2022-inspired preset uses [Yamaha's engine and transmission specifications](https://www.yamaha-motor.co.jp/mc/lineup/mt-10/spec.html) and an estimated torque curve through 112 Nm at 9,000 RPM and 122 kW at 11,500 RPM. The simulation assumes a 75 kg rider, a 1,300 RPM idle, a 12,000 RPM limit, a 60 ms quickshift cut and a 75 ms downshift assist. Valve timing, pipe dimensions, inertia and [intake tuning](examples/live/mt10.json) are estimates.
 
 ### BMW E46 M3 preset
 
-Press **M** while driving, click **M3 I6**, or start directly from the repository root.
+Press **M** while driving, click **M3**, or start directly from the repository root.
 
 ```powershell
 .\rugir.exe live m3
@@ -100,7 +113,7 @@ Press **A** or click **Manual** or **Automatic** to switch modes while driving. 
 
 In **Automatic**, hold **W** to launch and accelerate. Light throttle shifts earlier, full throttle shifts near 94% of redline, and slowing down brings you back through the gears. **Q** and **E** override automatic shifts for one second. Hold **Shift** to take over the clutch. **N** holds neutral for free-revving until you tap **E** to resume driving.
 
-Press **C** or click **Exterior** or **Cockpit** on any engine. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. In the GTR it also brings the gearbox and differential forward. The mix fades over 60 ms and follows you across engine changes.
+Press **C** or click **Exterior** or **Cockpit** on a car. The MT-10 uses **Rider** for its onboard view. Exterior is the default and emphasizes stereo exhaust and intake. Cockpit filters the exhaust and adds cabin and body resonances. In the GTR it also brings the gearbox and differential forward. The mix fades over 60 ms and follows you across engine changes.
 
 Use the **Rugir Live** window with a Windows playback device that supports 48 kHz stereo. Volume starts at 35%. The terminal stays occupied until the window closes.
 

@@ -10,6 +10,23 @@ fn manual_shifts() -> ShiftControl {
     ShiftControl {neutral:false,hold:0.0}
 }
 
+// Both rider taps and automatic requests must pass the same gear and
+// redline checks before the MT-10 can substitute a clutchless shift.
+fn drive_input(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,redline:f64,rpm:f64) -> f64 {
+    let old=d.gear
+    let pedal=shift_controls(mut mode,mut d,automatic,input,redline)
+    if d.vehicle!=.Mt10 || d.clutch!=.Auto || old==0 || d.gear==0
+        || old==d.gear || d.velocity*3.6<20.0 {return pedal}
+    if d.gear>old && rpm>=2100.0 {
+        d.quick=.Up
+        d.shift=QS_UP_S
+    } else if d.gear<old && rpm>=2000.0 {
+        d.quick=.Down
+        d.shift=QS_DOWN_S
+    }
+    pedal
+}
+
 // Use road speed to avoid shifting on a flare while the clutch slips.
 fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,redline:f64) -> f64 {
     let pedal=controls(mut d,input,redline)
@@ -51,7 +68,7 @@ fn shift_controls(mut mode:ShiftControl,mut d:Drive,automatic:bool,input:i32,red
 }
 
 test "automatic shift points follow road speed, gearing, throttle and redline" {
-    let vehicles:Vec<Vehicle>=[.Standard,.Gtr,.M3,.Lfa]
+    let vehicles:Vec<Vehicle>=[.Standard,.Gtr,.M3,.Lfa,.Mt10]
     for i in 0..vehicles.len() {
         let d=parked(vehicles[i])
         let mode=manual_shifts()
@@ -144,5 +161,77 @@ test "automatic mode respects the clutch, gear taps, neutral and engine switches
         assert s.motors[5].road.gear==1 && !s.gearbox.neutral
         selected_block(mut s,502,mut pcm)
         assert s.motors[5].road.gear==1 && s.gearbox.hold==0.0
+    }
+}
+
+test "MT-10 quickshift requires speed and rpm and respects overrides and redline" {
+    let mode=manual_shifts()
+    let d=parked(.Mt10)
+    d.gear=1
+    d.velocity=5.0
+    let _slow=drive_input(mut mode,mut d,false,12,12000.0,2400.0)
+    assert d.gear==2 && d.quick==.Off && clutch_open(d)
+    d.shift=0.0
+    d.velocity=6.0
+    let _low=drive_input(mut mode,mut d,false,20,12000.0,1900.0)
+    assert d.gear==1 && d.quick==.Off && clutch_open(d)
+    d.shift=0.0
+    d.velocity=30.0
+    let _up=drive_input(mut mode,mut d,false,12,12000.0,10200.0)
+    assert d.gear==2 && d.quick==.Up && !clutch_open(d)
+    let _repeat=drive_input(mut mode,mut d,false,12,12000.0,10200.0)
+    assert d.gear==2 && d.quick==.Up
+    clutch_pedal(mut d,true)
+    assert d.quick==.Off && d.shift==0.0
+    let _held=drive_input(mut mode,mut d,false,20,12000.0,8500.0)
+    assert d.gear==1 && d.quick==.Off && clutch_open(d)
+    let bike=parked(.Mt10)
+    bike.gear=2
+    bike.velocity=37.0
+    let _unsafe=drive_input(mut mode,mut bike,false,20,12000.0,10500.0)
+    assert bike.gear==2 && bike.blocked>0.0 && bike.quick==.Off
+    bike.velocity=40.0
+    bike.blocked=0.0
+    let _auto=drive_input(mut mode,mut bike,true,2,12000.0,11400.0)
+    assert bike.gear==3 && bike.quick==.Up
+    let _neutral=drive_input(mut mode,mut bike,true,30,12000.0,11400.0)
+    assert bike.gear==0 && bike.quick==.Off && bike.shift==0.0
+    let car=parked(.Gtr)
+    car.gear=2
+    car.velocity=25.0
+    let _car=drive_input(mut mode,mut car,false,12,8200.0,6500.0)
+    assert car.gear==3 && car.quick==.Off && clutch_open(car)
+}
+
+test "CP4 cuts combustion at open throttle and blips out of overrun without opening the clutch" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/mt10.json")?)?
+        let m=start_live(e,.Mt10)
+        let mode=manual_shifts()
+        let pcm=Vec.filled(2*LIVE_FRAMES,0.0)
+        m.road.velocity=27.0
+        m.road.gear=1
+        m.shaft.rpm=m.road.velocity*ratio(1,.Mt10)*30.0/(PI*m.road.radius)
+        for i in 0..25 {live_block(e,mut m,1.0,mut pcm)}
+        let high=m.shaft.rpm
+        let gas=drive_input(mut mode,mut m.road,false,12,e.redline_rpm,high)
+        for i in 0..4 {
+            live_block(e,mut m,gas,mut pcm)
+            assert !clutch_open(m.road) && m.shaft.plate>0.99 && !m.shaft.cut
+            if i==0 {assert m.road.transmitted_nm==0.0}
+        }
+        for i in 0..4 {assert m.cycle.fuel[i]==0.0}
+        for i in 0..8 {live_block(e,mut m,gas,mut pcm)}
+        assert m.road.quick==.Off && m.shaft.rpm<high && m.road.gear==2
+        for i in 0..4 {assert m.cycle.fuel[i]>0.0}
+        for i in 0..80 {live_block(e,mut m,0.0,mut pcm)}
+        assert m.cycle.cut && m.cycle.cut_progress==1.0
+        let low=m.shaft.rpm
+        let coast=drive_input(mut mode,mut m.road,false,20,e.redline_rpm,low)
+        for i in 0..3 {live_block(e,mut m,coast,mut pcm)}
+        assert m.road.quick==.Down && m.road.gear==1 && !clutch_open(m.road)
+        assert m.shaft.plate>0.5 && m.shaft.rpm>low && m.cycle.cut_progress==0.0
+        for i in 0..12 {live_block(e,mut m,coast,mut pcm)}
+        assert m.road.quick==.Off && m.shaft.plate<0.02 && m.road.transmitted_nm<0.0
     }
 }

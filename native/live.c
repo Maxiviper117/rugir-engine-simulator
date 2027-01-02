@@ -17,7 +17,7 @@
 
 // WinMM can return completed headers in batches about 50 ms apart.
 // Keep 80 ms queued so delayed notifications do not starve playback.
-enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 8 };
+enum { BLOCKS = 8, SAMPLES = 960, FRAMES = SAMPLES/2, WIDTH = 1060, HEIGHT = 644, MAX_ENGINES = 9 };
 static HWAVEOUT device;
 static HANDLE completed, ready, ui;
 static WAVEHDR queue[BLOCKS];
@@ -145,7 +145,7 @@ static int choice_at(POINT point) {
         if (PtInRect(&choices[i],point)) return i;
     return -1;
 }
-static const wchar_t *const short_name[] = {L"",L"I4",L"V6",L"V8",L"LFA V10",L"V12",L"M3 I6",L"GTR",L"Custom"};
+static const wchar_t *const short_name[] = {L"",L"I4",L"V6",L"V8",L"LFA V10",L"V12",L"M3 I6",L"GTR",L"MT-10",L"Custom"};
 
 static RECT tab_rect(int index) {
     RECT r={28+610*index/engine_count,70,22+610*(index+1)/engine_count,106};
@@ -159,13 +159,13 @@ static int tab_at(POINT point) {
     }
     return -1;
 }
-static HFONT label_font, digits, title;
+static HFONT label_font, digits, compact_digits, tab_font, title;
 static const COLORREF white = RGB(244,245,234), muted = RGB(160,171,180),
     orange = RGB(255,104,49), red = RGB(255,69,65), track = RGB(49,56,63);
 
 // Preserve the existing 1-5 and custom (6) bindings.
 static int shortcut(int slot) {
-    return slot==6 ? 'M' : slot==7 ? 'G' : slot==8 ? '6' : '0'+slot;
+    return slot==6 ? 'M' : slot==7 ? 'G' : slot==8 ? 'Y' : slot==9 ? '6' : '0'+slot;
 }
 
 static LONG read_state(volatile LONG *p) {
@@ -308,16 +308,18 @@ static void draw(HDC dest) {
     fill(dc,28,58,604,1,track);
 
     wchar_t text[64];
+    if (engine_count>=8) SelectObject(dc,tab_font);
     for (int i=0; i<engine_count; ++i) {
         RECT r=tab_rect(i);
         int slot=engines[i].slot;
         fill(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,i==active ? orange : track);
         SetTextColor(dc,i==active ? RGB(17,21,25) : white);
         const wchar_t *caption=short_name[slot];
-        if (engine_count==8) {
+        if (engine_count>=8) {
             if (slot==4) caption=L"LFA";
             if (slot==6) caption=L"M3";
-            if (slot==8) caption=L"File";
+            if (slot==8 && engine_count==9) caption=L"MT10";
+            if (slot==9) caption=L"File";
         }
         swprintf(text,64,engine_count>=7 ? L"%lc %ls" : L"%lc  %ls",shortcut(slot),caption);
         DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -326,7 +328,8 @@ static void draw(HDC dest) {
     SetViewportOrgEx(dc,0,52,NULL);
     int speed = read_state(&rpm), pedal = read_state(&throttle);
     swprintf(text,64,L"%d",speed);
-    label(dc,24,65,digits,white,text);
+    if (redline>=10000 || speed>=10000) label(dc,24,81,compact_digits,white,text);
+    else label(dc,24,65,digits,white,text);
     label(dc,288,128,title,muted,L"RPM");
     swprintf(text,64,L"LIMIT   %d",redline);
     label(dc,510,128,label_font,muted,text);
@@ -345,6 +348,8 @@ static void draw(HDC dest) {
     if (state==3) label(dc,316,221,label_font,red,L"SHIFT BLOCKED");
     else if (state==5) label(dc,316,221,label_font,orange,L"E TO DRIVE");
     else if (state==4) label(dc,316,221,label_font,orange,L"CLUTCH IN");
+    else if (state==6) label(dc,316,221,label_font,orange,L"QS UP");
+    else if (state==7) label(dc,316,221,label_font,orange,L"QS DOWN");
     else if (state==2) label(dc,316,221,label_font,red,L"BRAKING");
     else if (state==1) label(dc,316,221,label_font,orange,L"SHIFTING");
     else label(dc,316,221,label_font,muted,selected ? L"IN GEAR" : L"NEUTRAL");
@@ -363,7 +368,7 @@ static void draw(HDC dest) {
     label(dc,28,404,label_font,white,L"C / V   SOUND");
     label(dc,28,452,label_font,white,L"A   SHIFT MODE");
     label(dc,28,500,label_font,white,L"B   SPACE");
-    const wchar_t *captions[CHOICES] = {L"EXTERIOR",L"COCKPIT",L"ENGINE",L"EXHAUST",
+    const wchar_t *captions[CHOICES] = {L"EXTERIOR",engines[active].slot==8 ? L"RIDER" : L"COCKPIT",L"ENGINE",L"EXHAUST",
         L"ROAD",L"TUNNEL",L"GARAGE",L"TRACKSIDE",L"MANUAL",L"AUTOMATIC"};
     int modes[] = {read_state(&position),read_state(&room),read_state(&automatic)};
     for (int i=0; i<CHOICES; ++i) {
@@ -442,10 +447,6 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
         if (key==VK_ESCAPE) DestroyWindow(w);
         else if (key==VK_HOME) reset_faders();
         else if (key_mask(key)) InterlockedOr(&keys,key_mask(key));
-        else if ((key>='1' && key<='6') || key=='M' || key=='G') {
-            for (int i=0; i<engine_count; ++i)
-                if (shortcut(engines[i].slot)==(int)key) InterlockedExchange(&requested,i);
-        }
         // Latch a tap until the audio thread polls. Ignore key auto-repeat.
         else if (key=='R' && !(data & (1L<<30))) InterlockedExchange(&record_request,1);
         else if (key=='A' && !(data & (1L<<30))) InterlockedXor(&automatic,1);
@@ -458,6 +459,10 @@ static LRESULT CALLBACK events(HWND w, UINT msg, WPARAM key, LPARAM data) {
             InterlockedExchangeAdd(&volume,5);
         else if ((key==VK_OEM_MINUS || key==VK_SUBTRACT) && read_state(&volume)>0)
             InterlockedExchangeAdd(&volume,-5);
+        else {
+            for (int i=0; i<engine_count; ++i)
+                if (shortcut(engines[i].slot)==(int)key) InterlockedExchange(&requested,i);
+        }
         return 0;
     case WM_KEYUP:
         if (key_mask(key)) InterlockedAnd(&keys,~key_mask(key));
@@ -503,6 +508,8 @@ static DWORD WINAPI dashboard(void *unused) {
     label_font = font(16,600,L"Segoe UI");
     title = font(24,800,L"Segoe UI");
     digits = font(104,700,L"Consolas");
+    compact_digits = font(88,700,L"Consolas");
+    tab_font = font(14,600,L"Segoe UI");
     SetTimer(panel,1,30,NULL);
     ShowWindow(panel,SW_SHOW);
     MSG msg;
@@ -514,6 +521,8 @@ static DWORD WINAPI dashboard(void *unused) {
     DeleteObject(label_font);
     DeleteObject(title);
     DeleteObject(digits);
+    DeleteObject(compact_digits);
+    DeleteObject(tab_font);
     return 0;
 }
 
