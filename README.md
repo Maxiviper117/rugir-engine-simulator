@@ -76,6 +76,10 @@ The [Lexus specifications](https://media.lexus.co.uk/lexus-lfa/) and [sound desi
 
 The v2 file works independently with the existing CLI. For example, `./rugir validate examples/v2/v10.json examples/v2/6500.json` checks an offline scenario. Passing the engine file directly to `live` uses the standard chassis and audio settings. Use `live lfa` for the matching drivetrain and intake tuning.
 
+### Mixer and playback
+
+Drag the seven level controls or press **Home** to restore unity. Levels follow engine changes. The 24-band mono spectrum, stereo peak and RMS measure the master before monitor volume. **Queue** estimates audio buffered by the app in milliseconds. **Underruns** counts observed empty queues during playback. Increase `RUGIR_BUFFER_MS` before starting the app if that count rises.
+
 ### Keyboard controls
 
 Press **A** or click **Manual** or **Automatic** to switch modes while driving. The setting stays with you across engine changes.

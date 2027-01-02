@@ -83,6 +83,9 @@ fn switch_to(mut s:Selector, next:u64) {
     s.motors[next].cabin=new_cabin(s.motors[next].inlet.voice)
     s.motors[next].cabin.mix=s.motors[s.active].cabin.mix
     s.motors[next].master=clean_master()
+    for i in 0..LIVE_STEMS {
+        s.motors[next].stage.gain[i]=s.motors[next].stage.target[i]
+    }
     s.motors[next].stage.valid=0
     // The distant listener can still be hearing the previous engine for
     // over a second. Carry over the delay line, but reset tunnel feedback.
@@ -152,6 +155,7 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
         LiveHost.add(s.slots[i],std.bytes.of_str(s.engines[i].name),s.engines[i].redline_rpm)
     }
     let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+    let meter=new_meter()
     let status=LiveHost.open(s.active)
     if status!=0 {
         std.sys.Stdio.eprintln("Live mode needs Windows and a 48 kHz stereo playback device (host error $status)")
@@ -161,6 +165,10 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
     loop {
         let input=LiveHost.input()
         if input<0 {return 0}
+        for i in 0..LIVE_STEMS {
+            let level=LiveHost.fader(i).to_u64().to_f64()/100.0
+            for j in 0..s.motors.len() {s.motors[j].stage.target[i]=level}
+        }
         selected_block(mut s,input,mut pcm)
         if s.motors[s.active].stage.room==3 {
             let oval=s.motors[s.active].stage.oval
@@ -168,6 +176,8 @@ pub fn live(text:str,options:LiveOptions) -> u8 needs {std.sys.Stdio,std.sys.Fs,
             LiveHost.oval(0.5+pos.0/(STRAIGHT_M+2.0*RADIUS_M),
                 1.0-(pos.1-OFFSET_M)/(2.0*RADIUS_M),oval.lap)
         }
+        meter_block(mut meter,pcm)
+        LiveHost.meter(meter.values.view_of())
         let d=s.motors[s.active].road
         let r=s.motors[s.active].shaft
         let state:i32=if d.blocked>0.0 {3} else if d.clutch==.Open {4}
