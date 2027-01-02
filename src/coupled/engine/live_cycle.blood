@@ -1,0 +1,448 @@
+namespace rugir.coupled
+
+// One-degree closed-valve reference cycle. Split motoring and combustion
+// pressure so fuel cuts retain compression work. Expansion drives the
+// flywheel while the alternating part also excites crank vibration.
+struct LiveCycle {
+    profile:Vec<f64>,
+    released:Vec<f64>, duration:Vec<f64>, shared:f64,
+    torsion:CrankTrain, peak:Vec<f64>,
+    motored:Vec<f64>, fired:Vec<f64>, lever:Vec<f64>,
+    firing_error:f64, fuel:Vec<f64>, timing:Vec<f64>, variation:Vec<f64>,
+    mean:f64, ripple:f64, twist:f64, natural:f64,
+    heat:f64, gas:f64, film:f64, deposits:f64, restart:f64, oxygen:f64, cut:bool, cut_progress:f64, flash:Vec<f64>
+}
+
+fn reference_cycle(e:Engine) -> LiveCycle {
+    let bore=e.bore_mm*0.001
+    let stroke=e.stroke_mm*0.001
+    let rod=e.rod_mm*0.001
+    let swept=area(bore)*stroke
+    let clearance=swept/(e.compression_ratio-1.0)
+    let ambient=e.intake.ambient_pa
+    let mass=ambient*swept/(287.0*e.intake.air_temp_k)
+    let heat=0.78*mass*e.combustion.fuel_lhv_j_kg/e.combustion.air_fuel_ratio
+    let profile:Vec<f64>=[]
+    let cold:Vec<f64>=[]
+    let hot:Vec<f64>=[]
+    let lever:Vec<f64>=[]
+    let prev=clearance+swept
+    let pressure=ambient
+    let added=0.0
+    let fraction=0.0
+    for i in 0..361 {
+        let angle=i.to_f64()-180.0
+        let v=volume(bore,stroke,rod,clearance,angle)
+        let scale=std.f64.pow(prev/v,1.32)
+        let burn=burned(angle,e.combustion,e.combustion.burn_duration_deg)
+        profile.push(burn)
+        pressure*=scale
+        added=added*scale+0.32*heat*(burn-fraction)/v
+        cold.push(pressure-ambient)
+        hot.push(added)
+        lever.push((v-prev)*180.0/PI)
+        prev=v
+        fraction=burn
+    }
+    let n=e.cylinders.len()
+    // A compact torsional mode for the flexible crank relative to the
+    // flywheel. Estimate stiffness from throw length and cylinder count.
+    let stiffness=62000.0*(0.08/stroke)*6.0/n.to_f64()
+    let natural=clamp(std.f64.sqrt(stiffness/e.crankshaft.inertia_kg_m2),260.0,1100.0)
+    LiveCycle {profile:move profile,
+        released:Vec.filled(n,0.0),duration:Vec.filled(n,1.0),shared:0.0,
+        torsion:crank_train(e),peak:Vec.filled(n,0.0),motored:move cold,fired:move hot,lever:move lever,
+        firing_error:0.0,fuel:Vec.filled(n,0.22),timing:Vec.filled(n,0.0),flash:Vec.filled(n,0.0),
+        variation:Vec.filled(n,0.0),twist:0.0,natural:natural,
+        mean:0.0,ripple:0.0,heat:0.0,gas:0.0,film:0.0,deposits:0.0,restart:0.0,oxygen:0.0,cut:false,cut_progress:0.0}
+}
+
+// Carry the rounding error across banks and limiter bounces. Slightly
+// vary the rounding threshold with the preceding burn so an even firing
+// order at half power doesn't keep cutting the same bank.
+fn allow_firing(mut c:LiveCycle,i:u64,fraction:f64) -> bool {
+    if fraction==1.0 {return true}
+    if fraction==0.0 {return false}
+    c.firing_error+=fraction
+    if c.firing_error<0.5+0.2*c.variation[i] {return false}
+    c.firing_error-=1.0
+    true
+}
+
+// Keep some residual charge variation from the preceding firing. A weak
+// burn tends to release pressure later. Zero fuel must remain zero.
+fn trap_charge(mut c:LiveCycle,i:u64,power:f64,scatter:f64,residual:f64,mut seed:u64) {
+    // Trapped residual carries the preceding fluctuation. Independent
+    // innovations preserve its variance as the retained fraction changes.
+    let retained=clamp(residual,0.0,1.0)
+    let variation=retained*c.variation[i]+std.f64.sqrt(1.0-retained*retained)*live_noise(mut seed)
+    c.variation[i]=variation
+    c.released[i]=0.0
+    // Low-frequency common mixture component plus retained per-cylinder
+    // residuals. Duration scales inversely with the flame-speed perturbation.
+    c.shared+=0.12*(variation-c.shared)
+    c.duration[i]=1.0/clamp(1.0+scatter*(variation+c.shared),0.65,1.35)
+    c.fuel[i]=power*clamp(1.0+scatter*variation,0.45,1.55)
+    c.timing[i]=clamp(scatter*(11.0*live_noise(mut seed)+8.0*variation),-5.0,5.0)
+}
+
+// Interpolate the one-degree cycle so sub-degree timing changes survive.
+fn cycle_sample(table:Vec<f64>,phase:f64) -> f64 {
+    let x=clamp(phase,0.0,360.0)
+    let i=x.to_u64()
+    if i==360 {return table[i]}
+    table[i]+(x-i.to_f64())*(table[i+1]-table[i])
+}
+
+fn flex_crank(mut c:LiveCycle,torque:f64,inertia:f64) {
+    c.mean+=live_alpha(0.0015)*(torque-c.mean)
+    let accel=(torque-c.mean)/inertia-c.natural*(c.natural*c.twist+0.58*c.ripple)
+    c.ripple=clamp(c.ripple+accel/LIVE_RATE,-6.0,6.0)
+    c.twist+=c.ripple/LIVE_RATE
+}
+
+// Gas temperature scales propagation delay in the low and high bands.
+// Update at control rate, preserving histories and junction admittances.
+fn segment_temp(t:f64,inlet:f64,mass:f64,d:f64,length:f64,b:Exhaust,p:f64) -> f64 {
+    // Mixed control volume, implicit inlet exchange and wall conductance.
+    let dt=LIVE_FRAMES.to_f64()/LIVE_RATE
+    let rho=p/(rg(1.0)*t)
+    let gas=Prim {y:1.0,rho:rho,u:mass/(dt*rho*area(d)),p:p,c:snd(t,1.0),energy:0.0}
+    let wall=wall_rate_p(gas,d,b.pipe_roughness_m,t+1.0,b.pipe_heat_scale)
+    let loss=wall.energy*dt/(rho*cap(t,1.0))
+    let exchange=mass/(rho*area(d)*length)
+    (t+exchange*inlet+loss*b.pipe_wall_temp_k)/(1.0+exchange+loss)
+}
+
+fn segment_speed(mut tube:Tube,t:f64,p:f64) {
+    let c=snd(t,1.0)
+    retime_pipe(mut tube,tube.speed/c)
+    hot_tube(mut tube,t,p,LIVE_RATE)
+}
+
+fn warm_exhaust(mut motor:LiveEngine,e:Engine) {
+    let wall=motor.cycle.heat
+    let gas=motor.cycle.gas
+    let target=if motor.unit.start.state==.Running {
+        (0.65*motor.manifold+0.35*motor.road.load)*shift_power(motor.road)
+    } else {0.0}
+    let heat=if motor.unit.start.cold_request {0.0} else {wall+(target-wall)*(if target>wall {0.009} else {0.002})}
+    let hot=if motor.unit.start.cold_request {0.0} else {gas+(target-gas)*(if target>gas {0.047} else {0.018})}
+    motor.cycle.heat=heat
+    motor.cycle.gas=hot
+    let scale=std.f64.sqrt((0.80+0.16*wall+0.10*gas)/(0.80+0.16*heat+0.10*hot))
+    for i in 0..motor.travel.len() {
+        retime_pipe(mut motor.travel[i],scale)
+    }
+    let n=e.cylinders.len()
+    let count=motor.banks.len()
+    for i in 0..motor.pipes.tubes.len() {
+        if i>=n+count && i<n+3*count {continue}
+        let bank=if i<n {e.cylinders[i].bank} else if i<n+count {i-n}
+            else if i<4*n+3*count {e.cylinders[(i-n-3*count)/3].bank}
+            else {motor.pipes.header.bank[i-motor.pipes.header.first]}
+        let temp=e.exhaust_banks[bank].gas_temp_k*(0.80+0.16*heat+0.10*hot)/0.80
+        segment_speed(mut motor.pipes.tubes[i],temp,e.intake.ambient_pa)
+    }
+    for i in 0..count {
+        let b=e.exhaust_banks[i]
+        let k=n+count+2*i
+        let p=e.intake.ambient_pa
+        let inlet=b.gas_temp_k*(0.80+0.16*heat+0.10*hot)/0.80
+        motor.banks[i].inlet_temp=inlet
+        let chamber=segment_temp(motor.banks[i].chamber,inlet,motor.banks[i].chamber_in,b.chamber_id,b.chamber_m,b,p)
+        let exit=segment_temp(motor.banks[i].temperature,if motor.pipes.shared {inlet} else {chamber},motor.banks[i].pipe_in,b.diameter_m,b.length_m-b.start_m-b.chamber_m,b,p)
+        motor.banks[i].chamber_in=0.0
+        motor.banks[i].pipe_in=0.0
+        motor.banks[i].chamber=chamber
+        motor.banks[i].temperature=exit
+        let sound=snd(chamber,1.0)
+        refresh_mode(mut motor.banks[i].radial,3.83171,b.chamber_id,b.chamber_m,sound)
+        refresh_mode(mut motor.banks[i].dipole,1.84118,b.chamber_id,b.chamber_m,sound)
+        segment_speed(mut motor.pipes.tubes[k],chamber,p)
+        segment_speed(mut motor.pipes.tubes[k+1],exit,p)
+    }
+    if motor.pipes.shared {heat_rear(mut motor,e)}
+    hot_junctions(e,mut motor.pipes)
+}
+
+fn retime_pipe(mut t:Tube,scale:f64) {
+    let delay=(t.delay.to_f64()+t.fraction)*scale
+    let whole=std.f64.floor(delay)
+    t.delay=whole.to_u64()
+    t.fraction=delay-whole
+    t.speed/=scale
+}
+
+fn mixture(mut c:LiveCycle,r:Rev,d:Drive,manifold:f64) {
+    // Only cut fuel on overrun when the wheels back-drive the crank.
+    // Coasting through zero torque must not toggle the cut every sample.
+    let connected=d.gear!=0 && !clutch_open(d) && !between_gears(d)
+    if !connected || r.plate>0.06 || r.rpm<1650.0 {c.cut=false}
+    else if d.transmitted_nm<0.0 && r.plate<0.025 && r.rpm>2350.0 {c.cut=true}
+    // Ramp the overrun request, including reversals during a brief lift.
+    // Each cylinder samples the resulting fuel fraction once per cycle.
+    // Restore charge in time for the quickshifter's short throttle blip.
+    let recovery=if d.quick==.Down {0.012} else {0.085}
+    let step=if c.cut {1.0/(0.36*LIVE_RATE)} else {-1.0/(recovery*LIVE_RATE)}
+    c.cut_progress=clamp(c.cut_progress+step,0.0,1.0)
+    // A hot lift leaves a short-lived fuel film and admits fresh air.
+    c.film+=live_alpha(0.00012)*((if c.cut {0.0} else {manifold})-c.film)
+    // Wall deposits evaporate more slowly than the fresh charge film.
+    c.deposits+=live_alpha(0.000032)*((if c.cut {0.0} else {manifold*r.plate})-c.deposits)
+    // Charge left in the ports during a power cut gives the first few
+    // firing cycles a short bark when torque returns.
+    let interrupted=d.quick==.Up && shift_power(d)==0.0
+    c.restart+=live_alpha(if interrupted {0.001} else {0.00048})*((if interrupted {manifold} else {0.0})-c.restart)
+    c.oxygen+=live_alpha(0.0006)*((if c.cut {1.0} else {0.0})-c.oxygen)
+}
+
+fn overrun_fraction(c:LiveCycle) -> f64 {
+    let x=c.cut_progress
+    x*x*(3.0-2.0*x)
+}
+
+fn afterfire(mut c:LiveCycle,chance:f64,richness:f64) -> f64 {
+    if !c.cut {return 0.0}
+    let ignition=c.oxygen*clamp(3.0*(c.heat-0.28),0.0,1.0)
+    let mix=c.film*ignition
+    if mix>=0.09 && chance<=mix*richness {
+        c.film*=0.18
+        return 0.75*mix
+    }
+    // Smaller, irregular exhaust events continue only until the finite
+    // deposit is spent. They do not supply any crank torque.
+    let vapour=c.deposits*ignition
+    if vapour<0.09 || chance>0.035*vapour*richness {return 0.0}
+    c.deposits*=0.65
+    0.24*vapour
+}
+
+test "motoring, pressure release and hot lift use independent energy stores" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let c=reference_cycle(e)
+        assert c.motored[180]>1000000.0 && c.fired[200]>c.fired[120]
+        let r=idle()
+        r.rpm=4200.0
+        let d=parked(.Standard)
+        d.gear=2
+        d.transmitted_nm= -65.0
+        c.film=0.9
+        for i in 0..1500 {mixture(mut c,r,d,0.0)}
+        assert c.cut && afterfire(mut c,0.0,1.0)==0.0
+        c.heat=0.9
+        assert afterfire(mut c,0.01,1.0)>0.1 && c.film<0.2
+        r.rpm=1400.0
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+        let m=start_live(e,.Standard)
+        let before=m.travel[0].speed
+        m.manifold=1.0
+        warm_exhaust(mut m,e)
+        assert m.travel[0].speed>before
+    }
+}
+
+test "overrun cut requires back-drive and clears on clutch or neutral" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v6.json")?)?
+        let c=reference_cycle(e)
+        let d=parked(.Standard)
+        let r=idle()
+        r.rpm=4000.0
+        d.gear=2
+        d.transmitted_nm=20.0
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+        d.transmitted_nm= -60.0
+        mixture(mut c,r,d,0.0)
+        assert c.cut
+        clutch_pedal(mut d,true)
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+        clutch_pedal(mut d,false)
+        d.shift=0.0
+        mixture(mut c,r,d,0.0)
+        assert c.cut
+        select_gear(mut d,3,e.redline_rpm)
+        mixture(mut c,r,d,0.0)
+        assert !c.cut
+    }
+}
+
+test "live free revs keep an audible exhaust through throttle lift" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let m=start_live(e,.Standard)
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        let idle_energy=0.0
+        let coast_energy=0.0
+        for i in 0..165 {
+            let pedal=if i>=40 && i<75 {1.0} else {0.0}
+            live_block(e,mut m,pedal,mut pcm)
+            if i>=10 && i<40 || i>=116 && i<146 {
+                let energy=0.0
+                for j in 0..pcm.len() {energy+=pcm[j]*pcm[j]}
+                if i<40 {idle_energy+=energy}
+                else {
+                    assert m.shaft.rpm>1650.0 && m.shaft.plate<0.01
+                    coast_energy+=energy
+                }
+            }
+        }
+        // Equal 300 ms windows. A cut used to put the coast more than
+        // 10 dB below idle, followed by a hard step as fueling returned.
+        assert idle_energy>0.0 && coast_energy>0.5*idle_energy
+    }
+}
+
+test "overrun reverses a partial cut and restores fuel smoothly after a full cut" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v6.json")?)?
+        let c=reference_cycle(e)
+        let d=parked(.Standard)
+        d.gear=2
+        d.transmitted_nm= -50.0
+        let r=idle()
+        r.rpm=4500.0
+        for i in 0..8640 {mixture(mut c,r,d,0.0)}
+        assert bounded(overrun_fraction(c),0.49,0.51)
+        r.plate=0.15
+        mixture(mut c,r,d,0.0)
+        assert !c.cut && bounded(overrun_fraction(c),0.49,0.5)
+        r.plate=0.0
+        for i in 0..9000 {mixture(mut c,r,d,0.0)}
+        assert overrun_fraction(c)==1.0
+        clutch_pedal(mut d,true)
+        for i in 0..2040 {mixture(mut c,r,d,0.0)}
+        assert bounded(overrun_fraction(c),0.49,0.51)
+        for i in 0..2100 {mixture(mut c,r,d,0.0)}
+        assert overrun_fraction(c)==0.0
+    }
+}
+
+test "in-gear lift tapers the exhaust across firings and still reaches zero fuel" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/mt10.json")?)?
+        let m=start_live(e,.Mt10)
+        m.road.gear=2
+        m.road.velocity=30.0
+        m.shaft.rpm=m.road.velocity*ratio(2,.Mt10)*30.0/(PI*m.road.radius)
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        for i in 0..30 {live_block(e,mut m,1.0,mut pcm)}
+        let speed=m.road.velocity
+        let prev=0.0
+        for window in 0..16 {
+            let energy=0.0
+            for block in 0..5 {
+                live_block(e,mut m,0.0,mut pcm)
+                for i in 0..LIVE_FRAMES {
+                    let x=m.stage.stems[i*2*LIVE_STEMS]
+                    energy+=x*x
+                }
+            }
+            // Reject a sudden drop of more than 8 dB between 50 ms windows.
+            assert energy>0.16*prev
+            prev=energy
+        }
+        assert m.cycle.cut && m.road.velocity<speed && m.road.transmitted_nm<0.0
+        for i in 0..m.cycle.fuel.len() {assert m.cycle.fuel[i]==0.0}
+    }
+}
+
+test "residual carries the preceding perturbation without creating fuel" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let c=reference_cycle(e)
+        c.variation[0]=0.75
+        let seed:u64=100
+        trap_charge(mut c,0,0.0,0.1,1.0,mut seed)
+        assert c.variation[0]==0.75 && c.fuel[0]==0.0
+        trap_charge(mut c,0,1.0,0.1,0.0,mut seed)
+        assert c.variation[0]!=0.75 && c.fuel[0]>0.0
+    }
+}
+
+test "partial cuts track requested torque without starving either alternating bank" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let c=reference_cycle(e)
+        let seed:u64=2027
+        let fired:Vec<f64>=[0.0,0.0]
+        for j in 0..800 {
+            let i=j%e.cylinders.len()
+            let bank=e.cylinders[i].bank
+            assert !allow_firing(mut c,i,0.0) && allow_firing(mut c,i,1.0)
+            let burn=allow_firing(mut c,i,0.5)
+            if burn {fired[bank]+=1.0}
+            trap_charge(mut c,i,if burn {1.0} else {0.0},0.05,0.1,mut seed)
+            assert (c.fuel[i]>0.0)==burn
+            assert std.f64.abs(fired[0]+fired[1]-0.5*(j+1).to_f64())<1.0
+        }
+        for i in 0..2 {assert bounded(fired[i],150.0,250.0)}
+    }
+}
+
+test "fractional ignition, damped crank motion and finite hot deposits" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v8.json")?)?
+        let c=reference_cycle(e)
+        let seed:u64=1547
+        trap_charge(mut c,0,1.0,0.10,0.1,mut seed)
+        assert c.fuel[0]!=c.fuel[1] && c.variation[1]==0.0 && c.timing[0]!=0.0
+        assert cycle_sample(c.fired,180.5)>c.fired[180] && cycle_sample(c.fired,180.5)<c.fired[181]
+        assert cycle_sample(c.fired,375.0)==c.fired[360]
+        flex_crank(mut c,250.0,e.crankshaft.inertia_kg_m2)
+        assert c.twist>0.0 && c.ripple>0.0
+        for i in 0..12000 {flex_crank(mut c,0.0,e.crankshaft.inertia_kg_m2)}
+        assert std.f64.abs(c.ripple)<0.0001 && std.f64.abs(c.twist)<0.0001
+        c.deposits=1.0
+        c.cut=true
+        c.oxygen=1.0
+        assert afterfire(mut c,0.0,1.0)==0.0
+        c.heat=1.0
+        let events:u64=0
+        for i in 0..20 {if afterfire(mut c,0.0,1.0)>0.0 {events+=1}}
+        assert events>1 && events<10 && c.deposits<0.09
+    }
+}
+
+test "warm pipes update junction admittance without clearing stored pressure" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let m=start_live(e,.Standard)
+        let cold=m.pipes.tubes[0].speed
+        let delay=m.travel[0].delay.to_f64()+m.travel[0].fraction
+        m.pipes.header.history[0]=0.25
+        m.manifold=1.0
+        for i in 0..60 {warm_exhaust(mut m,e)}
+        assert m.cycle.gas>m.cycle.heat && m.pipes.tubes[0].speed>cold
+        let hot=m.pipes.tubes[0].speed
+        assert m.pipes.header.history[0]==0.25 && m.pipes.header.storage[0]>0.0
+        let shorter=m.travel[0].delay.to_f64()+m.travel[0].fraction
+        assert shorter<delay
+        m.manifold=0.0
+        for i in 0..120 {warm_exhaust(mut m,e)}
+        assert m.pipes.tubes[0].speed<hot
+    }
+}
+
+test "burn table integrates to one and chamber temperature responds to inflow" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let c=reference_cycle(e)
+        let sum=0.0
+        for j in 1..361 {
+            let change=c.profile[j]-c.profile[j-1]
+            assert change>=0.0
+            sum+=change
+        }
+        assert std.f64.abs(sum-1.0)<1e-12
+        let b=e.exhaust_banks[0]
+        let t=b.pipe_wall_temp_k
+        let warm=segment_temp(t,t+100.0,0.01,b.chamber_id,b.chamber_m,b,e.intake.ambient_pa)
+        assert warm>t && warm<t+100.0
+        assert std.f64.abs(segment_temp(t,t+100.0,0.0,b.chamber_id,b.chamber_m,b,e.intake.ambient_pa)-t)<1e-8
+    }
+}

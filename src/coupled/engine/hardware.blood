@@ -1,0 +1,168 @@
+namespace rugir.coupled
+
+struct Hardware {
+    lateral:Vec<f64>, velocity:Vec<f64>,
+    skirt:HeaderResonance, bearing:HeaderResonance, tensioner:HeaderResonance,
+    mount:HeaderResonance, flywheel:HeaderResonance, previous:f64,
+    cam:HeaderResonance, spring:f64, chain:f64, links_per_deg:f64, pending:f64, link_seed:u64,
+    contact_load:f64, skirt_seed:u64,
+    tooth:f64, shaft:f64, mesh:f64, final:f64, gain:f64, loaded:i32
+}
+
+fn hardware(e:Engine) -> Hardware {
+    let dt=1.0/LIVE_RATE
+    // Estimate an even sprocket tooth count from bore and 8 mm pitch.
+    let bore=e.bore_mm*0.001
+    let teeth=2.0*std.f64.floor(clamp(PI*bore/0.016,14.0,26.0)+0.5)
+    Hardware {lateral:Vec.filled(e.cylinders.len(),0.0),velocity:Vec.filled(e.cylinders.len(),0.0),skirt:header_resonance(2050.0*85.0/e.bore_mm,3.4,0.068,dt),
+        bearing:header_resonance(980.0,2.3,0.013,dt),
+        cam:header_resonance(clamp(145.0/bore,900.0,3200.0),2.1,0.12,dt),
+        tensioner:header_resonance(3150.0,1.6,0.18,dt),
+        spring:0.0,links_per_deg:teeth/720.0,pending:0.0,link_seed:73571,
+        contact_load:0.0,skirt_seed:123457,
+        mount:header_resonance(37.0,1.2,0.022,dt),flywheel:header_resonance(113.0,1.8,0.018,dt),
+        previous:0.0,chain:0.0,tooth:0.0,shaft:0.0,mesh:0.0,final:0.0,gain:0.0,loaded:0}
+}
+
+// Spring energy follows squared lift. The guide lags the unloading
+// springs, so a link can strike it only while the chain has slack.
+fn cam_drive(mut h:Hardware,spring:f64,angle:f64,delta:f64) -> f64 {
+    let change=spring-h.spring
+    h.spring=spring
+    let slack=std.num.max(0.0,h.chain-spring)
+    h.chain+=0.1*(spring-h.chain)
+    let hit=h.pending
+    h.pending=0.0
+    let phase=angle*h.links_per_deg
+    let age=phase-std.f64.floor(phase)
+    let step=delta*h.links_per_deg
+    if age<step && slack>0.0 {
+        // Vary guide clearance per contact independently of combustion.
+        // Divide the impulse between adjacent samples at the crossing.
+        let clearance=0.10*(1.0+live_noise(mut h.link_seed))
+        let impulse=std.num.max(0.0,slack-clearance)
+        let fraction=age/step
+        hit+=impulse*fraction
+        h.pending=impulse*(1.0-fraction)
+    }
+    header_step(mut h.cam,change)+header_step(mut h.tensioner,hit)
+}
+
+// Reaction torque rocks the mounts. Rod loading and reversal at TDC
+// excite distinct damped structural modes.
+// First two terms of slider-crank acceleration. Equivalent aluminium
+// reciprocating mass and running clearance scale with the bore.
+fn skirt_contact(mut h:Hardware,i:u64,e:Engine,phase:f64,rpm:f64,force:f64) -> f64 {
+    let bore=0.001*e.bore_mm
+    let gap=bore*0.00025
+    let mass=2700.0*area(bore)*0.30*bore
+    let radius=0.0005*e.stroke_mm
+    let ratio=radius/(0.001*e.rod_mm)
+    let theta=(phase-180.0)*PI/180.0
+    let omega=rpm*PI/30.0
+    let c=std.f64.cos(theta)
+    let sine=ratio*std.f64.sin(theta)
+    let accel=radius*omega*omega*(c+ratio*(2.0*c*c-1.0))
+    let a=(force/mass-accel)*sine/std.f64.sqrt(1.0-sine*sine)
+    let v=h.velocity[i]
+    let x=h.lateral[i]
+    let next=x+(v+0.5*a/LIVE_RATE)/LIVE_RATE
+    h.lateral[i]=clamp(next,-gap,gap)
+    if next>gap || next< -gap {
+        // Inelastic impact. Integrate only up to contact within the sample.
+        h.velocity[i]=0.0
+        let speed=std.f64.sqrt(std.num.max(0.0,v*v+2.0*a*(h.lateral[i]-x)))
+        return mass*speed
+    }
+    h.velocity[i]=v+a/LIVE_RATE
+    0.0
+}
+
+fn case_sound(mut h:Hardware,d:Drive,cold:f64,impact:f64,torque:f64) -> f64 {
+    let scale=if motorcycle(d.vehicle) {0.006} else {0.0016}
+    let force=clamp(scale*torque,-3.0,3.0)
+    let mount=header_step(mut h.mount,scale*d.transmitted_nm)
+    let fly=header_step(mut h.flywheel,force-scale*d.transmitted_nm)
+    let bearing=header_step(mut h.bearing,force-h.previous)
+    h.previous=force
+    // A reversing piston loads the skirt briefly as it changes thrust
+    // faces. Surface roughness excites the bore only during that contact.
+    let strike=impact*(0.22+1.5*cold)
+    h.contact_load=0.92*h.contact_load+strike
+    let rough=0.0
+    if h.contact_load>0.00001 {
+        rough=0.65*h.contact_load*live_noise(mut h.skirt_seed)
+    }
+    let slap=header_step(mut h.skirt,strike+rough)
+    mount+fly+bearing+slap
+}
+
+// Quieter helical mesh for road cars and sprocket contact for the bike.
+fn road_gears(mut h:Hardware,mut line:Driveline,d:Drive) -> f64 {
+    let engaged=d.gear>0 && !clutch_open(d) && !between_gears(d)
+    let wheel=std.num.max(0.0,d.velocity+d.axle.input)/(2.0*PI*d.radius)
+    let load=clamp(std.f64.abs(d.transmitted_nm)/(if motorcycle(d.vehicle) {105.0} else {420.0}),0.0,1.0)
+    if engaged {
+        h.shaft=wheel*ratio(d.gear,d.vehicle)
+        h.tooth=std.num.min(8500.0,h.shaft*(13.0+2.0*d.gear.to_f64()))
+    }
+    let level=if engaged {0.007*load*clamp(wheel/7.0,0.0,1.0)} else {0.0}
+    h.gain+=0.002*(level-h.gain)
+    h.mesh+=h.tooth/LIVE_RATE
+    h.mesh-=std.f64.floor(h.mesh)
+    h.final+=wheel*(if d.vehicle==.S1000r || d.vehicle==.S1000rr {45.0} else if d.vehicle==.Mt10 {42.0} else {38.0})/LIVE_RATE
+    h.final-=std.f64.floor(h.final)
+    let hit:f64=0.0
+    if !engaged {h.loaded=0}
+    else if load>0.07 {
+        let side:i32=if d.transmitted_nm>0.0 {1} else {-1}
+        if h.loaded!=0 && h.loaded!=side {hit=1.2}
+        h.loaded=side
+    }
+    let contact=header_step(mut line.lash_mode,hit)
+    line.diff=contact+0.52*h.gain*std.f64.sin(2.0*PI*h.final)
+    h.gain*std.f64.sin(2.0*PI*h.mesh+0.4*d.axle.twist)+line.diff
+}
+
+test "steady spring load cannot sustain a cam whine and guide contacts decay" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/mt10.json")?)?
+        let h=hardware(e)
+        let angle=0.0
+        // 10,000 RPM, in the range where the sprocket swept through
+        // the tensioner resonance on a closed-throttle MT-10 rev.
+        for i in 0..2400 {
+            angle=wrap(angle+1.25)
+            let sample=cam_drive(mut h,1.0,angle,1.25)
+            if i>2000 {assert std.f64.abs(sample)<0.000001}
+        }
+        let energy=0.0
+        for i in 0..2400 {
+            angle=wrap(angle+1.25)
+            let sample=cam_drive(mut h,0.0,angle,1.25)
+            energy+=h.tensioner.v*h.tensioner.v
+            if i>2000 {assert std.f64.abs(sample)<0.000001}
+        }
+        assert energy>0.0
+    }
+}
+
+test "skirt contact is repeatable and only excites the case on reversal" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/mt10.json")?)?
+        let a=hardware(e)
+        let b=hardware(e)
+        let d=parked(.Mt10)
+        let energy=0.0
+        for i in 0..1500 {
+            let impact:f64=if i==50 {0.8} else {0.0}
+            let x=case_sound(mut a,d,0.0,impact,0.0)
+            let y=case_sound(mut b,d,0.0,impact,0.0)
+            assert x==y
+            if i<50 {assert x==0.0}
+            if i>1200 {assert std.f64.abs(x)<0.000001}
+            energy+=x*x
+        }
+        assert energy>0.0
+    }
+}

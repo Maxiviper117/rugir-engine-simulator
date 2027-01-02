@@ -1,0 +1,134 @@
+namespace rugir.coupled
+
+// Offline diagnostics for the controlled pass only. One angular FFT per
+// complete cycle puts the nominal firing frequency exactly n bins apart.
+@derive(std.Json)
+struct SourceStats {
+    stem:str, cycles:u64, power_4_8khz:f64, synchronous_fraction:f64,
+    residual_firing_coherence_squared:f64
+}
+
+fn angular_fft(mut x:Vec<f64>,mut y:Vec<f64>) {
+    let n=x.len()
+    let j:u64=0
+    for i in 1..n {
+        let bit=n/2
+        while j>=bit {j-=bit; bit/=2}
+        j+=bit
+        if i<j {
+            let t=x[i]
+            x[i]=x[j]; x[j]=t
+        }
+    }
+    let h:u64=1
+    while h<n {
+        let c=std.f64.cos(PI/h.to_f64())
+        let s= -std.f64.sin(PI/h.to_f64())
+        let a=1.0
+        let b=0.0
+        for k in 0..h {
+            let i=k
+            while i<n {
+                let r=a*x[i+h]-b*y[i+h]
+                let v=b*x[i+h]+a*y[i+h]
+                x[i+h]=x[i]-r; y[i+h]=y[i]-v
+                x[i]+=r; y[i]+=v
+                i+=2*h
+            }
+            let next=a*c-b*s
+            b=b*c+a*s
+            a=next
+        }
+        h*=2
+    }
+}
+
+fn source_stats(trace:Vec<f64>,stem:u64,rpm:f64,n:u64) -> SourceStats {
+    let size:u64=1
+    while size.to_f64()<LIVE_RATE*120.0/rpm {size*=2}
+    let first=std.f64.ceil(4000.0*120.0/rpm).to_u64()
+    let end=(8000.0*120.0/rpm).to_u64()+1
+    let x:Vec<f64>=Vec.filled(size,0.0)
+    let y:Vec<f64>=Vec.filled(size,0.0)
+    let re:Vec<f64>=Vec.filled(end,0.0)
+    let im:Vec<f64>=Vec.filled(end,0.0)
+    let power:Vec<f64>=Vec.filled(end,0.0)
+    let cr:Vec<f64>=Vec.filled(end,0.0)
+    let ci:Vec<f64>=Vec.filled(end,0.0)
+    let cycles:u64=0
+    let start:u64=0
+    for frame in 48001..(trace.len()/4) {
+        if trace[4*frame]>=trace[4*(frame-1)] {continue}
+        if start==0 {start=frame; continue}
+        let j=start
+        for i in 0..size {
+            let phase=720.0*i.to_f64()/size.to_f64()
+            while j<frame && trace[4*j]<phase {j+=1}
+            let a=trace[4*(j-1)]-(if j==start {720.0} else {0.0})
+            let b=trace[4*j]+(if j==frame {720.0} else {0.0})
+            let at=4*j+1+stem
+            x[i]=trace[at-4]+(trace[at]-trace[at-4])*(phase-a)/std.num.max(1e-12,b-a)
+            y[i]=0.0
+        }
+        angular_fft(mut x,mut y)
+        for k in first..end {
+            re[k]+=x[k]; im[k]+=y[k]
+            power[k]+=x[k]*x[k]+y[k]*y[k]
+            if k+n<end {
+                cr[k]+=x[k]*x[k+n]+y[k]*y[k+n]
+                ci[k]+=x[k]*y[k+n]-y[k]*x[k+n]
+            }
+        }
+        cycles+=1
+        start=frame
+    }
+    let m=std.num.max(1.0,cycles.to_f64())
+    let total=0.0
+    let sync=0.0
+    let cross=0.0
+    let weight=0.0
+    for k in first..end {
+        let mean=(re[k]*re[k]+im[k]*im[k])/m
+        total+=power[k]
+        sync+=mean
+        if k+n<end {
+            // Subtract the angular ensemble mean before forming coherence.
+            let j=k+n
+            let a=cr[k]-(re[k]*re[j]+im[k]*im[j])/m
+            let b=ci[k]-(re[k]*im[j]-im[k]*re[j])/m
+            cross+=a*a+b*b
+            weight+=std.num.max(0.0,power[k]-mean)*std.num.max(0.0,power[j]-(re[j]*re[j]+im[j]*im[j])/m)
+        }
+    }
+    SourceStats {stem:if stem==0 {"exhaust"} else if stem==1 {"intake"} else {"mechanical"},
+        cycles:cycles,power_4_8khz:2.0*total/(m*size.to_f64()*size.to_f64()),
+        synchronous_fraction:clamp(sync/std.num.max(total,1e-30),0.0,1.0),
+        residual_firing_coherence_squared:if weight>1e-20*total*total && cycles>2 {clamp(cross/weight,0.0,1.0)} else {0.0}}
+}
+
+test "angular spectrum distinguishes synchronous tones from coupled residual sidebands" {
+    let t:Vec<f64>=Vec.filled(4*(48000+20*512),0.0)
+    for i in 48000..(t.len()/4) {
+        let p=2.0*PI*(i%512).to_f64()/512.0
+        let sign=if (i/512)%2==0 {1.0} else {-1.0}
+        t[4*i]=p*360.0/PI
+        t[4*i+1]=std.f64.sin(60.0*p)
+        t[4*i+2]=sign*(t[4*i+1]+std.f64.cos(64.0*p))
+    }
+    let a=source_stats(t,0,11250.0,4)
+    let b=source_stats(t,1,11250.0,4)
+    assert a.synchronous_fraction>0.999 && bounded(a.power_4_8khz,0.499,0.501)
+    assert b.synchronous_fraction<0.01 && b.residual_firing_coherence_squared>0.999
+}
+
+test "uncorrelated broadband noise has little crank synchronous or residual cyclic power" {
+    let t:Vec<f64>=Vec.filled(4*(48000+120*512),0.0)
+    let seed:u64=7145
+    for i in 48000..(t.len()/4) {
+        t[4*i]=720.0*(i%512).to_f64()/512.0
+        t[4*i+1]=live_noise(mut seed)
+    }
+    let a=source_stats(t,0,11250.0,4)
+    assert a.cycles>100 && a.power_4_8khz>0.0
+    assert a.synchronous_fraction<0.04 && a.residual_firing_coherence_squared<0.04
+}

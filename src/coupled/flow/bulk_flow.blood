@@ -1,0 +1,77 @@
+namespace rugir.coupled
+
+// One-way excess gas inventory over a reference fill. Linearized
+// compliance dp=c^2 dm/V and outgoing impedance dp=c mdot/A give
+// residence time V/(c A) for an excess mass disturbance. The resident
+// gas and its turbulent energy turn over at the much slower mass rate.
+@derive(Copy)
+struct GasCell {
+    excess:f64, mass:f64, speed:f64, k:f64, dissipation:f64
+}
+
+fn gas_cell() -> GasCell {
+    GasCell {excess:0.0,mass:0.0,speed:0.0,k:0.0,dissipation:0.0}
+}
+
+fn discharge(mut cell:GasCell,incoming:f64,rho:f64,volume:f64,cross:f64,c:f64) -> f64 {
+    let total=cell.excess+incoming
+    let out=total/(1.0+LIVE_RATE*volume/(cross*c))
+    cell.excess=total-out
+    cell.mass=rho*volume+cell.excess
+    cell.speed=out*LIVE_RATE*volume/(cross*cell.mass)
+    out
+}
+
+test "bulk displacement preserve mass at fractional durations" {
+    let cell=gas_cell()
+    let emitted=0.0
+    for i in 0..257 {
+        let dm=if i==0 {0.0004} else {0.0}
+        emitted+=discharge(mut cell,dm,0.52,0.001,0.001,500.0)
+        assert cell.speed>=0.0 && cell.speed<500.0
+    }
+    assert std.f64.abs(emitted+cell.excess-0.0004)<1e-14
+}
+
+// Explicit upwind energy flux through a well-mixed volume. incoming is
+// mass per sample, energy is its total turbulent energy in joules.
+fn transport(mut cell:GasCell,incoming:f64,out:f64,energy:f64,d:f64,rho:f64,temp:f64) {
+    let filled=cell.mass+out
+    let mixed=(cell.k*std.num.max(0.0,filled-incoming)+energy)/filled
+    let target=equilibrium_k(cell.speed,d,rho,temp)
+    let length=0.07*d
+    cell.k=evolve_k(mixed,target,length)
+    cell.dissipation=0.164316767*cell.k*std.f64.sqrt(cell.k)/length
+}
+
+// The shared boundary exchanges equal and opposite joules. Integrate
+// diffusion implicitly to keep both reservoirs nonnegative at small mass.
+fn exchange_k(mut a:GasCell,mut b:GasCell,conductance:f64) {
+    let j=conductance*(a.k-b.k)/(LIVE_RATE+conductance*(1.0/a.mass+1.0/b.mass))
+    a.k-=j/a.mass
+    b.k+=j/b.mass
+}
+
+@derive(Copy)
+struct Inflow {mass:f64, energy:f64, axial:f64, lateral:f64, vertical:f64, lost:f64}
+fn no_flow() -> Inflow {Inflow {mass:0.0,energy:0.0,axial:0.0,lateral:0.0,vertical:0.0,lost:0.0}}
+
+// Inelastic mixing in the centre-of-mass frame, in joules per sample.
+fn mixing_loss(f:Inflow) -> f64 {
+    f.lost
+}
+
+test "mixing and diffusion conserve energy and identical streams have no mixing loss" {
+    let f=no_flow()
+    let axis=MergeAxis {x:1.0,y:0.0,z:0.0}
+    merge_stream(mut f,axis,0.5,0.0,10.0)
+    assert mixing_loss(f)==0.0
+    merge_stream(mut f,axis,0.5,0.0,30.0)
+    assert mixing_loss(f)==50.0
+    let a=gas_cell()
+    let b=gas_cell()
+    a.mass=0.01; b.mass=0.02; a.k=300.0
+    exchange_k(mut a,mut b,100.0)
+    assert b.k>0.0 && b.k<a.k
+    assert std.f64.abs(a.mass*a.k+b.mass*b.k-3.0)<1e-12
+}

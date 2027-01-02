@@ -53,7 +53,10 @@ jobs:
         if: matrix.suite == 'coupled'
         run: |
           blood check
-          blood test
+          # These integration tests simulate every live engine in sequence.
+          blood test \
+            --timeout='rugir.coupled.all live presets free rev on pressure work and leave the limiter on lift=120' \
+            --timeout='rugir.coupled.all preset starters catch from rest and run up to a cold idle=120'
           blood lint
           python scripts/check_contact.py
 

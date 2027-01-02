@@ -1,0 +1,118 @@
+namespace rugir.coupled
+
+// Monitor only. Keep the master, recorder and FFT upstream of this filter.
+@derive(Copy)
+struct BandSection {b:f64,a1:f64,a2:f64,z1:f64,z2:f64}
+struct BandMonitor {
+    band:i32, sections:Vec<BandSection>, history:Vec<f64>, cursor:u64, output:Vec<f64>
+}
+
+const BAND_HISTORY:u64=4096
+
+fn band_monitor() -> BandMonitor {
+    let blank=BandSection {b:0.0,a1:0.0,a2:0.0,z1:0.0,z2:0.0}
+    BandMonitor {band:0,sections:Vec.filled(8,blank),history:Vec.filled(BAND_HISTORY,0.0),
+        cursor:0,output:Vec.filled(2*LIVE_FRAMES,0.0)}
+}
+
+// Bilinear transform of B*s / (s^2 + d*w*s + w^2).
+fn band_section(w:f64,d:f64,width:f64) -> BandSection {
+    let k=1.0/(1.0+d*w+w*w)
+    BandSection {b:width*k,a1:2.0*(w*w-1.0)*k,a2:(1.0-d*w+w*w)*k,z1:0.0,z2:0.0}
+}
+
+fn prewarp(hz:f64) -> f64 {
+    let a=PI*hz/LIVE_RATE
+    std.f64.sin(a)/std.f64.cos(a)
+}
+
+// Transform a two-pole Butterworth prototype to a four-pole bandpass.
+// The section frequencies have product lo*hi and equal damping ratios.
+// Prewarping keeps both -3 dB edges on the selected frequencies.
+fn tune_band(mut sections:Vec<BandSection>,base:u64,band:i32) {
+    let lo=prewarp((band/32768).to_f64())
+    let hi=prewarp((band%32768).to_f64())
+    let width=hi-lo
+    let p=lo*hi
+    let b2=width*width
+    let sum=std.f64.sqrt(0.5*(b2+4.0*p+std.f64.sqrt(b2*b2+16.0*p*p)))
+    let upper=0.5*(sum+std.f64.sqrt(std.num.max(0.0,sum*sum-4.0*p)))
+    let damping=std.f64.sqrt(2.0)*width/sum
+    for ch in 0..2 {
+        sections[base+ch]=band_section(upper,damping,width)
+        sections[base+2+ch]=band_section(p/upper,damping,width)
+    }
+}
+
+fn band_step(mut s:BandSection,x:f64) -> f64 {
+    let y=s.b*x+s.z1
+    s.z1=s.z2-s.a1*y
+    s.z2= -s.b*x-s.a2*y
+    y
+}
+
+fn band_sample_at(mut sections:Vec<BandSection>,i:u64,x:f64) -> f64 {
+    let y=band_step(mut sections[i],x)
+    band_step(mut sections[i+2],y)
+}
+
+fn audition(mut m:BandMonitor,pcm:Vec<f64>,band:i32) {
+    let changed=band!=m.band
+    if changed && band!=0 {
+        // Prime the new stereo pair before fading across one 10 ms block.
+        tune_band(mut m.sections,4,band)
+        for i in 0..BAND_HISTORY {
+            let _warm=band_sample_at(mut m.sections,4+i%2,m.history[(m.cursor+i)%BAND_HISTORY])
+        }
+    }
+    for i in 0..pcm.len() {
+        let x=pcm[i]
+        m.history[m.cursor]=x
+        m.cursor=(m.cursor+1)%BAND_HISTORY
+        let y=if m.band==0 {x} else {band_sample_at(mut m.sections,i%2,x)}
+        if changed {
+            let next=if band==0 {x} else {band_sample_at(mut m.sections,4+i%2,x)}
+            let t=(i/2).to_f64()/(LIVE_FRAMES-1).to_f64()
+            y+=t*t*(3.0-2.0*t)*(next-y)
+        }
+        m.output[i]=clamp(y,-1.0,1.0)
+    }
+    if changed && band!=0 {
+        for i in 0..4 {m.sections[i]=m.sections[4+i]}
+    }
+    m.band=band
+}
+
+test "spectrogram band has calibrated edges and rejects neighbouring octaves" {
+    let m=band_monitor()
+    let frequencies:Vec<f64>=[16.0,64.0,90.0,128.0,512.0]
+    for k in 0..frequencies.len() {
+        tune_band(mut m.sections,0,64*32768+128)
+        let power=0.0
+        for i in 0..48000 {
+            let x=std.f64.sin(2.0*PI*frequencies[k]*i.to_f64()/LIVE_RATE)
+            let y=band_sample_at(mut m.sections,0,x)
+            if i>=24000 {power+=y*y/12000.0}
+        }
+        if k==2 {assert bounded(power,0.999,1.001)}
+        else if k==1 || k==3 {assert bounded(power,0.499,0.501)}
+        else {assert power<0.002}
+    }
+}
+
+test "spectrogram audition preserves the original, separates channels and returns to bypass" {
+    let m=band_monitor()
+    let pcm:Vec<f64>=Vec.filled(2*LIVE_FRAMES,0.0)
+    for i in 0..LIVE_FRAMES {pcm[2*i]=0.5*std.f64.sin(2.0*PI*100.0*i.to_f64()/LIVE_RATE)}
+    let bands:Vec<i32>=[0,32*32768+33,32*32768+16384,16380*32768+16384,64*32768+128,0,0]
+    for k in 0..bands.len() {
+        audition(mut m,pcm,bands[k])
+        for i in 0..LIVE_FRAMES {
+            assert m.output[2*i+1]==0.0 && bounded(m.output[2*i],-1.0,1.0)
+            assert pcm[2*i]==0.5*std.f64.sin(2.0*PI*100.0*i.to_f64()/LIVE_RATE)
+            if k==0 || k==6 {assert m.output[2*i]==pcm[2*i]}
+        }
+        if k==1 {assert m.output[0]==pcm[0]}
+        if k==5 {assert std.f64.abs(m.output[958]-pcm[958])<1e-12}
+    }
+}

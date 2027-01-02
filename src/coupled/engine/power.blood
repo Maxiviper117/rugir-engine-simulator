@@ -1,0 +1,82 @@
+namespace rugir.coupled
+
+// The live crank receives pressure work one sample after the cylinders.
+// Standalone gearbox benches can still supply a steady torque envelope.
+struct PowerUnit {
+    dyno:Brake, start:Start, ecu:Ecu, coupled:bool, indicated:f64, calibration:f64, brake:f64, instant:f64,
+    share:Vec<f64>
+}
+
+fn power_input(v:Vehicle,n:u64) -> PowerUnit {
+    PowerUnit {dyno:released(),start:running(),ecu:controller(v,n),coupled:false,
+        indicated:0.0,calibration:0.0,brake:0.0,instant:0.0,share:Vec.filled(n,0.0)}
+}
+
+fn power_unit(e:Engine,c:LiveCycle,v:Vehicle) -> PowerUnit {
+    // Mean indicated torque for one full, untrimmed charge, integrated
+    // over 720 degrees. Valve flow now sets trapped mass, so avoid
+    // counting an additional nominal ram charge in the reference.
+    let sum=0.0
+    for i in 0..361 {
+        if i.to_f64()<180.0+e.exhaust_valve.open_deg {sum+=c.fired[i]*c.lever[i]}
+    }
+    let nominal=sum*e.cylinders.len().to_f64()/720.0
+    let efficiency=(1.0-std.f64.pow(e.compression_ratio,-0.32))/(1.0-std.f64.pow(11.0,-0.32))
+    let p=power_input(v,e.cylinders.len())
+    p.coupled=true
+    p.calibration=efficiency/std.num.max(0.01,nominal)
+    move p
+}
+
+// Average in crank degrees, keeping individual power strokes and missing
+// events audible at low speed. Compression ripple also drives crank flex.
+fn crank_work(mut p:PowerUnit,torque:f64,delta:f64) {
+    let blend=clamp(delta/96.0,0.0,1.0)
+    p.instant+=blend*(torque-p.instant)
+    p.indicated+=blend*(p.instant-p.indicated)
+}
+
+// Intake advance and exhaust retard increase overlap at mid speed.
+// Positions move continuously, including when crossing valve events.
+struct Breathing {
+    advance:f64, retard:f64, in_step:f64, step:f64, capacity:f64, ve:f64,
+    individual:bool, fixed_cams:bool, ports:Vec<f64>, correction:Vec<f64>
+}
+
+fn breathing(e:Engine,v:Vehicle) -> Breathing {
+    let n=e.cylinders.len()
+    let valve=e.intake_valve
+    let effective=valve.count.to_f64()*valve.diameter_mm*valve.max_lift_mm
+        *valve.discharge*valve.duration_deg/(e.bore_mm*e.bore_mm)
+    let trim:Vec<f64>=[]
+    for i in 0..n {
+        trim.push(1.0+0.012*std.f64.sin(e.cylinders[i].id.to_f64()*2.4))
+    }
+    Breathing {advance:0.0,retard:0.0,in_step:0.0,step:0.0,capacity:clamp(effective/14.0,0.3,1.4),
+        ve:1.0,individual:v==.F2004 || v==.M3 || v==.Lfa || motorcycle(v),
+        fixed_cams:v==.F2004 || v==.S1e2,ports:Vec.filled(n,0.32),correction:move trim}
+}
+
+fn move_cams(mut b:Breathing,r:Rev,e:Engine) {
+    let speed=r.rpm/e.redline_rpm
+    let mid=clamp(1.0-5.0*(speed-0.55)*(speed-0.55),0.0,1.0)
+    let target=if b.fixed_cams {0.0} else {mid*r.plate}
+    b.in_step=live_alpha(0.00028)*(15.0*target-b.advance)
+    b.advance+=b.in_step
+    b.step=live_alpha(0.00021)*(6.0*target-b.retard)
+    b.retard+=b.step
+    // Shorter effective compression at late intake closure, plus a
+    // high speed restriction from the integrated valve curtain area.
+    let closing=e.intake_valve.open_deg+e.intake_valve.duration_deg-540.0-b.advance
+    let loss=0.001*(closing-45.0)*(1.0-speed)+0.19*speed*speed*(1.0-b.capacity)
+    b.ve=clamp(1.0-loss,0.5,1.10)
+}
+
+// Individual throttle plates isolate each runner during the intake stroke.
+fn local_port(mut b:Breathing,i:u64,lift:f64,plate:f64,plenum:f64) -> f64 {
+    if !b.individual {return plenum}
+    let pressure=b.ports[i]
+    let flow=(0.00045+0.016*plate)*(plenum-pressure)-0.0016*lift*pressure
+    b.ports[i]=clamp(pressure+flow,0.05,1.1)
+    b.ports[i]
+}

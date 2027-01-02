@@ -1,0 +1,78 @@
+namespace rugir.coupled
+
+@derive(Copy)
+struct AreaStep {memory:f64}
+
+fn opening_length(cross:f64,ratio:f64) -> f64 {
+    let x=std.f64.sqrt(ratio)
+    0.82*std.f64.sqrt(cross/PI)*(1.0-x)*(1.0-0.33*x-0.40*ratio)
+}
+
+// Plane-wave matching with a series inertance for the evanescent field.
+// Jaouen & Chevillotte, coaxial discontinuity, thick-wall limit.
+// q is volume velocity to the right. Both ports see the same q.
+fn step_flux(mut state:AreaStep,l:Tube,r:Tube,incident:f64,mean:f64,fs:f64) -> f64 {
+    let small=if l.cross<=r.cross {l} else {r}
+    let ratio=small.cross/std.num.max(l.cross,r.cross)
+    let length=opening_length(small.cross,ratio)
+    let mass=length/(small.speed*small.admittance)
+    // Linearise the Borda-Carnot pressure loss about the mean mass
+    // flux only when flow expands. No assumed contraction coefficient.
+    let expansion=if (r.cross-l.cross)*mean>0.0 {1.0-ratio} else {0.0}
+    let resistance=std.f64.abs(mean)*expansion*expansion/(small.cross*small.cross)
+    let z=1.0/l.admittance+1.0/r.admittance+resistance
+    // Trapezoidal integration of M dq/dt + Z q = 2 (p+ - p-).
+    let h=2.0*fs*mass
+    let q=(2.0*incident+h*state.memory)/(z+h)
+    state.memory=if mass>0.0 {2.0*q-state.memory} else {0.0}
+    q
+}
+
+fn chamber_step_waves(mut a:Acoustics,l:u64,r:u64,i:u64,at:u64,fs:f64) {
+    let q=step_flux(mut a.steps[i],a.tubes[l],a.tubes[r],a.in_f[l]-a.in_b[r],a.mean_flow[l],fs)
+    a.backward[l*SLOTS+at]=a.in_f[l]-q/a.tubes[l].admittance
+    a.forward[r*SLOTS+at]=a.in_b[r]+q/a.tubes[r].admittance
+}
+
+test "equal ducts transmit and an expanding step returns only stored energy" {
+    let l=tube(0.2,0.05,600.0,0.0,LIVE_RATE,101325.0)
+    let r=tube(0.2,0.12,600.0,0.0,LIVE_RATE,101325.0)
+    let state=AreaStep {memory:0.0}
+    assert std.f64.abs(step_flux(mut state,l,l,1.0,0.0,LIVE_RATE)/l.admittance-1.0)<1e-10
+    for j in 0..2 {
+        let energy=0.0
+        for i in 0..512 {
+            let x=if i==0 {1.0} else {0.0}
+            let q=step_flux(mut state,l,r,x,j.to_f64()*0.1,LIVE_RATE)
+            let reflected=x-q/l.admittance
+            energy+=reflected*reflected+q*q/(r.admittance*l.admittance)
+            assert energy<=1.00000001
+        }
+        if j==0 {assert energy>0.999999}
+        else {assert energy<0.999999}
+    }
+}
+
+// Under sinusoidal drive the exact series impedance is Z + j omega M.
+test "chamber admittance converges toward the continuous solution" {
+    let prev=1.0
+    for j in 0..3 {
+        let fs=48000.0*(1<<j).to_f64()
+        let l=tube(0.2,0.05,600.0,0.0,fs,101325.0)
+        let r=tube(0.2,0.10,600.0,0.0,fs,101325.0)
+        let state=AreaStep {memory:0.0}
+        let z=1.0/l.admittance+1.0/r.admittance
+        let mass=0.82*0.025*(1.0-1.33*0.5-0.07*0.25+0.4*0.125)/(l.speed*l.admittance)
+        let omega=2.0*PI*6000.0
+        let expected=2.0/std.f64.sqrt(z*z+omega*omega*mass*mass)
+        let sum=0.0
+        for i in 0..2048 {
+            let q=step_flux(mut state,l,r,std.f64.sin(omega*i.to_f64()/fs),0.0,fs)
+            if i>=1024 {sum+=q*q}
+        }
+        let error=std.f64.abs(std.f64.sqrt(sum/512.0)/expected-1.0)
+        assert error<prev*0.3
+        prev=error
+    }
+    assert prev<0.003
+}

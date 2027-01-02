@@ -1,0 +1,67 @@
+namespace rugir.coupled
+
+// Relative motion only. The road model owns mean shaft momentum. Equal
+// lumped inertias in cylinder-ID order, joined by elastic webs.
+struct CrankTrain {
+    order:Vec<u64>, angle:Vec<f64>, omega:Vec<f64>, force:Vec<f64>,
+    inertia:f64, stiffness:f64, damping:f64, reaction:f64
+}
+
+fn crank_train(e:Engine) -> CrankTrain {
+    let n=e.cylinders.len()
+    let order:Vec<u64>=Vec.filled(n,0)
+    for i in 0..n {
+        let rank:u64=0
+        for j in 0..n {if e.cylinders[j].id<e.cylinders[i].id {rank+=1}}
+        order[rank]=i
+    }
+    // Solid steel equivalent shaft. Estimate journal diameter as half bore.
+    let d=0.0005*e.bore_mm
+    let inertia=e.crankshaft.inertia_kg_m2/n.to_f64()
+    let stiffness=79.0e9*PI*d*d*d*d/(32.0*0.00112*e.bore_mm)
+    CrankTrain {order:move order,angle:Vec.filled(n,0.0),omega:Vec.filled(n,0.0),
+        force:Vec.filled(n,0.0),inertia:inertia,stiffness:stiffness,
+        damping:0.1*std.f64.sqrt(inertia*stiffness),reaction:0.0}
+}
+
+fn twist_train(mut t:CrankTrain,total:f64) {
+    let n=t.order.len()
+    if n==1 {return}
+    let mean=total/n.to_f64()
+    let steps=1+std.f64.floor(4.0*std.f64.sqrt(t.stiffness/t.inertia)/LIVE_RATE).to_u64()
+    let dt=1.0/(LIVE_RATE*steps.to_f64())
+    for _ in 0..steps {
+        let previous=0.0
+        for j in 0..n {
+            let i=t.order[j]
+            let next=0.0
+            if j+1<n {
+                let k=t.order[j+1]
+                next=t.stiffness*(t.angle[k]-t.angle[i])+t.damping*(t.omega[k]-t.omega[i])
+            } else {t.reaction=previous}
+            t.omega[i]+=dt*(t.force[i]-mean+next-previous)/t.inertia
+            previous=next
+        }
+        for i in 0..n {t.angle[i]+=dt*t.omega[i]}
+    }
+}
+
+test "elastic shaft rejects common torque and dissipates relative motion" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v12.json")?)?
+        let t=crank_train(e)
+        for i in 0..12 {t.force[i]=10.0}
+        twist_train(mut t,120.0)
+        assert t.omega[0]==0.0
+        t.omega[0]=1.0
+        t.omega[1]= -1.0
+        for j in 0..4800 {twist_train(mut t,120.0)}
+        let sum=0.0
+        let energy=0.0
+        for i in 0..12 {
+            sum+=t.omega[i]
+            energy+=t.omega[i]*t.omega[i]
+        }
+        assert std.f64.abs(sum)<1e-9 && energy<0.1
+    }
+}

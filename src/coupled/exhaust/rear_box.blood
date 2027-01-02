@@ -1,0 +1,369 @@
+namespace rugir.coupled
+
+// The original bank tube feeds two parallel passages. The larger one is
+// the expansion chamber, the other the straight bypass. Both discharge
+// into a common duct, then a second junction feeds independent mouths.
+@derive(std.Json,Copy)
+struct TipGeometry {length_m:f64,bore_m:f64,x_m:f64,z_m:f64}
+
+@derive(std.Json)
+struct RearLayout {
+    engine:str, length_m:f64, bore_m:f64, switch_rpm:f64, travel_s:f64,
+    material:str, wall_mm:f64, tips:Vec<TipGeometry>
+}
+
+struct RearLine {
+    tube:Tube, forward:Vec<f64>, backward:Vec<f64>, f:WaveState, b:WaveState,
+    incident:f64, returning:f64, gas:GasCell, length:f64, diameter:f64
+}
+
+fn rear_line(length:f64,d:f64,b:Exhaust,p:f64) -> RearLine {
+    let t=tube(length,d,b.gas_temp_k,b.attenuation_per_m,LIVE_RATE,p)
+    hot_tube(mut t,b.gas_temp_k,p,LIVE_RATE)
+    RearLine {tube:t,forward:Vec.filled(SLOTS,0.0),backward:Vec.filled(SLOTS,0.0),
+        f:staged_wave(t),b:staged_wave(t),incident:0.0,returning:0.0,
+        gas:gas_cell(),length:length,diameter:d}
+}
+
+fn read_rear(mut line:RearLine,at:u64) {
+    let t=line.tube
+    let u=clamp(line.gas.speed,0.0,0.5*t.speed)
+    line.incident=propagate_wave(line.forward,at,0,t,u,LIVE_RATE,mut line.f)
+    line.returning=propagate_wave(line.backward,at,0,t,-u,LIVE_RATE,mut line.b)
+}
+
+// Admittance-weighted pressure enforces continuity of volume velocity.
+// The returning wave from the common chamber reaches every bank.
+fn shared_inlet(mut a:Acoustics,mut line:RearLine,n:u64,at:u64) {
+    let first=n+a.bank_sum.len()
+    let last=first+2*a.bank_sum.len()
+    let sum=line.returning*line.tube.admittance
+    let y=line.tube.admittance
+    for k in first..last {
+        sum+=a.in_f[k]*a.tubes[k].admittance
+        y+=a.tubes[k].admittance
+    }
+    let pressure=junction(sum,y)
+    line.forward[at]=pressure-line.returning
+    for k in first..last {a.backward[k*SLOTS+at]=pressure-a.in_f[k]}
+}
+
+struct RearTip {
+    line:RearLine, path:Vec<f64>, left:MicTap, right:MicTap,
+    y:f64,z:f64, lip:Lip, plume:Vec<JetZone>, mean:f64, far:f64, output:f64
+}
+
+struct RearBox {
+    chamber:RearLine, tips:Vec<RearTip>, shell:Shell, wall_mm:f64,
+    switch_rpm:f64, actuator:f64, opening:f64, total_area:f64, distance:f64,
+    temperature:f64, mass:f64, energy:f64
+}
+
+fn tip_tap(g:TipGeometry,ear:f64,d:f64,c:f64) -> MicTap {
+    let dx=g.x_m-ear
+    let path=std.f64.sqrt(d*d+dx*dx+g.z_m*g.z_m)
+    let delay=path*LIVE_RATE/c
+    let whole=std.f64.floor(delay)
+    MicTap {delay:whole.to_u64(),fraction:delay-whole,gain:0.7071067811865476*d/path}
+}
+
+fn rear_outlets(mut box:RearBox,mut field:Field,at:u64,air:f64,ambient:f64) -> (f64,f64) {
+    let t=box.chamber.tube
+    let y=t.admittance
+    let weighted=y*box.chamber.incident
+    for i in 0..box.tips.len() {
+        read_rear(mut box.tips[i].line,at)
+        let adm=box.tips[i].line.tube.admittance
+        weighted+=adm*box.tips[i].line.returning
+        y+=adm
+    }
+    let pressure=junction(weighted,y)
+    box.chamber.backward[at]=pressure-box.chamber.incident
+    let rho=ambient/(rg(1.0)*box.temperature)
+    let shell=shell_pressure(mut box.shell,pressure,
+        box.wall_mm,ambient/(rg(0.0)*air),snd(air,0.0),box.distance)
+    let left=0.0
+    let right=0.0
+    for i in 0..box.tips.len() {
+        let pipe=box.tips[i].line.tube
+        let fraction=pipe.cross/box.total_area
+        let d=box.tips[i].line.diameter
+        let speed=box.tips[i].line.gas.speed
+        let mach=clamp(speed/pipe.speed,0.0,1.0)
+        let wave=box.tips[i].line.incident
+        let m=flow_mouth(mach,wave,box.tips[i].y,box.tips[i].z,0.5*d,pipe.speed,LIVE_RATE,box.distance,air)
+        let u=(wave-m.reflected)*pipe.admittance/pipe.cross
+        let mean=box.tips[i].mean+(u-box.tips[i].mean)/(0.05*LIVE_RATE)
+        let du=u-mean
+        let jet=jet_pressure(mut box.tips[i].plume,if speed>0.0 {clamp(speed+du,0.0,pipe.speed)} else {0.0},
+            box.tips[i].line.gas.k,d,rho,pipe.speed,box.distance)
+        let impulse=lip_pressure(mut box.tips[i].lip,speed,du,d,rho,pipe.speed,box.distance)
+        box.tips[i].mean=mean
+        box.tips[i].z=box.tips[i].y
+        box.tips[i].y=m.state
+        box.tips[i].far=m.far
+        box.tips[i].line.forward[at]=pressure-box.tips[i].line.returning
+        box.tips[i].line.backward[at]=m.reflected
+        field.outlets[i]=0.009*(m.far+fraction*shell)
+        field.jets[i]=0.009*(jet+impulse)
+        field.jet_mach[i]=mach
+        box.tips[i].output=field.outlets[i]+field.jets[i]
+        box.tips[i].path[at]=box.tips[i].output
+        left+=listen_at(box.tips[i].path,at,box.tips[i].left)
+        right+=listen_at(box.tips[i].path,at,box.tips[i].right)
+    }
+    (left,right)
+}
+
+// A partially exposed port has effective acoustic admittance f*Y.
+// Equivalently its series resistance is (1/f-1)/Y, always nonnegative.
+// At f=0 the isolated passage reflects pressure without transmitting flow.
+fn diverter(mut a:Acoustics,j:u64,k:u64,at:u64,open:f64) -> f64 {
+    let quiet=1.0-open
+    let y=a.tubes[j].admittance
+    let q=quiet*a.tubes[k].admittance
+    let d=open*a.tubes[k+1].admittance
+    let p=junction(y*a.in_f[j]+q*a.in_b[k]+d*a.in_b[k+1],y+q+d)
+    a.backward[j*SLOTS+at]=p-a.in_f[j]
+    a.forward[k*SLOTS+at]=a.in_b[k]+quiet*(p-2.0*a.in_b[k])
+    a.forward[(k+1)*SLOTS+at]=a.in_b[k+1]+open*(p-2.0*a.in_b[k+1])
+    // Equal upstream stagnation conditions and parallel orifice areas.
+    let fraction=open*a.tubes[k+1].cross/(quiet*a.tubes[k].cross+open*a.tubes[k+1].cross)
+    a.mean_flow[k+1]=fraction*a.mean_flow[j]
+    a.mean_flow[k]=a.mean_flow[j]-a.mean_flow[k+1]
+    fraction
+}
+
+fn through_line(mut line:RearLine,mass:f64,energy:f64,rho:f64,temp:f64) -> f64 {
+    let t=line.tube
+    let out=discharge(mut line.gas,mass,rho,t.cross*line.length,t.cross,t.speed)
+    transport(mut line.gas,mass,out,energy,line.diameter,rho,temp)
+    out
+}
+
+fn rear_feed(mut bank:LiveBank,mut box:RearBox,b:Exhaust,p:f64,split:f64,loss:f64) -> f64 {
+    let f=bank.feed
+    bank.feed=no_flow()
+    let a=area(b.diameter_m)
+    let big=area(b.chamber_id)
+    let rho=p/(rg(1.0)*bank.inlet_temp)
+    let supply=discharge(mut bank.collector_gas,f.mass,rho,0.001*b.collector_volume_l+b.start_m*a,
+        a,snd(bank.inlet_temp,1.0))
+    transport(mut bank.collector_gas,f.mass,supply,f.energy+loss,b.diameter_m,rho,bank.inlet_temp)
+    let direct=supply*split
+    let quiet=supply-direct
+    bank.chamber_in+=quiet
+    bank.pipe_in+=direct
+    let slow_rho=p/(rg(1.0)*bank.chamber)
+    let fast_rho=p/(rg(1.0)*bank.temperature)
+    let slow=discharge(mut bank.chamber_gas,quiet,slow_rho,big*b.chamber_m,big,snd(bank.chamber,1.0))
+    let fast=discharge(mut bank.pipe_gas,direct,fast_rho,a*(b.length_m-b.start_m-b.chamber_m),
+        a,snd(bank.temperature,1.0))
+    let shear=bank.collector_gas.speed*(1.0-split)*(1.0-a/big)
+    transport(mut bank.chamber_gas,quiet,slow,quiet*(bank.collector_gas.k+0.5*shear*shear),
+        b.chamber_id,slow_rho,bank.chamber)
+    transport(mut bank.pipe_gas,direct,fast,direct*bank.collector_gas.k,b.diameter_m,fast_rho,bank.temperature)
+    box.mass+=slow+fast
+    box.energy+=slow*bank.chamber_gas.k+fast*bank.pipe_gas.k
+    let mix=eddy_sample(mut bank.shear,shear,b.diameter_m,bank.chamber_gas.k)
+    flow_sources(mut bank,b,slow_rho,f,mix,1.0-split)
+    2.0*a/(a+big)*slow_rho*shear*mix
+}
+
+fn shared_sample(mut motor:LiveEngine,e:Engine,at:u64) -> (f64,f64) {
+    let n=e.cylinders.len()
+    let count=motor.banks.len()
+    let p=e.intake.ambient_pa
+    let target=if motor.banks[0].valved && motor.shaft.rpm>=motor.rear[0].switch_rpm {1.0} else {0.0}
+    let opening=motor.rear[0].opening+motor.rear[0].actuator*(target-motor.rear[0].opening)
+    motor.rear[0].opening=opening
+    motor.rear[0].mass=0.0
+    motor.rear[0].energy=0.0
+    read_rear(mut motor.rear[0].chamber,at)
+    for i in 0..count {
+        let j=n+i
+        let k=n+count+2*i
+        let fraction=diverter(mut motor.pipes,j,k,at,opening)
+        motor.banks[i].bypass=opening
+        let source=rear_feed(mut motor.banks[i],mut motor.rear[0],e.exhaust_banks[i],p,fraction,
+            remaining_loss(motor.pipes.header.merges[i]))
+        motor.pipes.forward[k*SLOTS+at]+=source
+        let modes=transverse(mut motor.banks[i],e.exhaust_banks[i],motor.pipes.in_f[j]*(1.0-opening),source,at)
+        motor.pipes.in_f[k]+=modes+motor.banks[i].edge_pa+motor.banks[i].entropy_pa
+        if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {
+            let base=8*n+7*i
+            detect(mut motor.stats,base,motor.pipes.header.merges[i].drive)
+            detect(mut motor.stats,base+1,source)
+            detect(mut motor.stats,base+2,opening)
+            detect(mut motor.stats,base+3,motor.banks[i].entropy_pa)
+            detect(mut motor.stats,base+4,modes)
+            detect(mut motor.stats,base+5,fraction)
+            detect(mut motor.stats,base+6,motor.banks[i].edge_pa)
+        }
+    }
+    shared_inlet(mut motor.pipes,mut motor.rear[0].chamber,n,at)
+    let temp=motor.rear[0].temperature
+    let rho=p/(rg(1.0)*temp)
+    let out=through_line(mut motor.rear[0].chamber,motor.rear[0].mass,motor.rear[0].energy,rho,temp)
+    for i in 0..motor.rear[0].tips.len() {
+        let dm=out*motor.rear[0].tips[i].line.tube.cross/motor.rear[0].total_area
+        let _exited=through_line(mut motor.rear[0].tips[i].line,dm,dm*motor.rear[0].chamber.gas.k,rho,temp)
+    }
+    let pair=rear_outlets(mut motor.rear[0],mut motor.stage.field,at,e.intake.air_temp_k,p)
+    if motor.stats.probes.len()>0 && motor.stats.frames>=48000 {rear_probes(mut motor,n,at)}
+    pair
+}
+
+fn rear_probes(mut m:LiveEngine,n:u64,at:u64) {
+    let count=m.banks.len()
+    for i in 0..count {
+        let j=n+i
+        let k=n+count+2*i
+        let base=8*n+7*(count+i)
+        detect(mut m.stats,base,m.pipes.bank_sum[i])
+        detect(mut m.stats,base+1,m.pipes.in_f[k])
+        detect(mut m.stats,base+2,m.pipes.in_f[k+1])
+        detect(mut m.stats,base+3,m.pipes.backward[(k+1)*SLOTS+at])
+        detect(mut m.stats,base+4,wave_power(m.pipes,k+1,at))
+        detect(mut m.stats,base+5,m.pipes.backward[k*SLOTS+at])
+        detect(mut m.stats,base+6,m.pipes.backward[j*SLOTS+at])
+        let power=9*n+14*count+4*i
+        detect(mut m.stats,power,wave_power(m.pipes,j,at))
+        detect(mut m.stats,power+1,wave_power(m.pipes,k,at))
+        detect(mut m.stats,power+2,m.banks[i].chamber_gas.speed)
+        detect(mut m.stats,power+3,m.banks[i].pipe_gas.speed)
+        detect_merge(mut m.stats,9*n+18*count+6*i,m.pipes.header.merges[i])
+    }
+    for i in 0..n {detect(mut m.stats,8*n+14*count+i,m.pipes.forward[i*SLOTS+at])}
+    for i in 0..m.rear[0].tips.len() {
+        let base=9*n+24*count+6*m.pipes.header.bank.len()+7*i
+        let tip=m.rear[0].tips[i]
+        let f=tip.line.incident
+        let b=tip.line.backward[at]
+        detect(mut m.stats,base,f)
+        detect(mut m.stats,base+1,b)
+        detect(mut m.stats,base+2,(f*f-b*b)*tip.line.tube.admittance)
+        detect(mut m.stats,base+3,tip.far)
+        detect(mut m.stats,base+4,m.stage.field.outlets[i])
+        detect(mut m.stats,base+5,m.stage.field.jets[i]/0.009)
+        detect(mut m.stats,base+6,tip.output)
+    }
+}
+
+fn heat_rear(mut m:LiveEngine,e:Engine) {
+    let t=0.0
+    let total=0.0
+    for i in 0..m.banks.len() {
+        let b=m.banks[i]
+        let a=b.chamber_gas.speed*area(e.exhaust_banks[i].chamber_id)/b.chamber
+        let d=b.pipe_gas.speed*area(e.exhaust_banks[i].diameter_m)/b.temperature
+        t+=a*b.chamber+d*b.temperature
+        total+=a+d
+    }
+    if total<=0.0 {return}
+    let temp=t/total
+    m.rear[0].temperature=temp
+    segment_speed(mut m.rear[0].chamber.tube,temp,e.intake.ambient_pa)
+    for i in 0..m.rear[0].tips.len() {
+        segment_speed(mut m.rear[0].tips[i].line.tube,temp,e.intake.ambient_pa)
+    }
+}
+
+fn install_rear(mut m:LiveEngine,e:Engine,s:RearLayout) -> bool {
+    if m.pipes.shared || s.tips.len()==0 || s.tips.len()>8 || !bounded(s.length_m,0.05,2.0)
+        || !bounded(s.bore_m,0.025,0.4) || !bounded(s.wall_mm,0.4,5.0)
+        || !bounded(s.switch_rpm,0.0,20000.0) || !bounded(s.travel_s,0.005,1.0)
+        || (s.material!="titanium" && s.material!="steel") {return false}
+    for i in 0..s.tips.len() {
+        let g=s.tips[i]
+        if !bounded(g.bore_m,0.01,0.2) || !bounded(g.length_m,0.05,2.0)
+            || !bounded(g.x_m,-1.5,1.5) || !bounded(g.z_m,-0.3,1.0) {return false}
+    }
+    let b=e.exhaust_banks[0]
+    let p=e.intake.ambient_pa
+    let c=snd(b.gas_temp_k,1.0)
+    let shell=if s.material=="titanium" {elastic_shell(s.bore_m,s.length_m,c,4500.0,110e9,0.34)}
+        else {pipe_shell(s.bore_m,s.length_m,c)}
+    let tips:Vec<RearTip>=[]
+    let field=free_field(s.tips.len())
+    field.bike=m.stage.field.bike
+    field.weights=m.stage.field.weights.clone()
+    let total=0.0
+    for i in 0..s.tips.len() {
+        let g=s.tips[i]
+        total+=area(g.bore_m)
+        field.lateral[i]=g.x_m
+        field.radius[i]=0.5*g.bore_m
+        field.rise[i]=g.z_m
+        tips.push(RearTip {line:rear_line(g.length_m,g.bore_m,b,p),y:0.0,z:0.0,far:0.0,output:0.0,
+            path:Vec.filled(SLOTS,0.0),lip:quiet_lip(),plume:free_jet(13007+7919*i),mean:0.0,
+            left:tip_tap(g,-0.09,b.microphone_distance_m,m.inlet.sound),
+            right:tip_tap(g,0.09,b.microphone_distance_m,m.inlet.sound)})
+    }
+    m.rear.push(RearBox {chamber:rear_line(s.length_m,s.bore_m,b,p),tips:move tips,shell:move shell,
+        temperature:b.gas_temp_k,mass:0.0,energy:0.0,total_area:total,distance:b.microphone_distance_m,
+        switch_rpm:s.switch_rpm,actuator:lowpass_coeff(1.0/(2.0*PI*s.travel_s),LIVE_RATE),
+        wall_mm:s.wall_mm,opening:0.0})
+    m.stage.field=move field
+    m.pipes.shared=true
+    true
+}
+
+test "shared inlet transmits between banks and conserves acoustic power" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/v10.json")?)?
+        let a=setup_pipes(e)
+        let line=rear_line(0.32,0.14,e.exhaust_banks[0],e.intake.ambient_pa)
+        a.in_f[12]=100.0
+        shared_inlet(mut a,mut line,10,0)
+        assert a.backward[14*SLOTS]>0.0
+        let net=0.0
+        for i in 12..16 {net+=wave_power(a,i,0)}
+        assert std.f64.abs(net-line.tube.admittance*line.forward[0]*line.forward[0])<1e-10
+        a.in_f[10]=180.0
+        a.in_b[12]=22.0
+        a.in_b[13]= -37.0
+        a.mean_flow[10]=0.03
+        for opening in [0.0f64,0.5,1.0] {
+            let f=diverter(mut a,10,12,0,opening)
+            assert std.f64.abs(a.mean_flow[12]+a.mean_flow[13]-0.03)<1e-12
+            if opening==0.0 {assert f==0.0 && a.forward[13*SLOTS]==a.in_b[13]}
+            if opening==1.0 {assert f==1.0 && a.forward[12*SLOTS]==a.in_b[12]}
+            let power=wave_power(a,10,0)
+            for i in 12..14 {
+                let x=a.forward[i*SLOTS]
+                power-=(x*x-a.in_b[i]*a.in_b[i])*a.tubes[i].admittance
+            }
+            assert power>= -1e-10
+        }
+    }
+}
+
+test "three outlets on a single bank propagate independently and valve travel takes time" {
+    provide {std.sys.Host} {
+        let e=std.json.decode<Engine>(std.sys.Fs.read_text("examples/v2/i4.json")?)?
+        let m=start_live(e,.Standard)
+        let specs=std.json.decode<Vec<RearLayout>>(std.sys.Fs.read_text("examples/live/silencers.json")?)?
+        assert install_rear(mut m,e,specs[0])
+        assert m.rear[0].shell.density==4500.0 && m.stage.field.banks==3
+        assert !install_rear(mut m,e,specs[0])
+        m.banks[0].valved=true
+        m.shaft.rpm=4200.0
+        let peaks:Vec<f64>=Vec.filled(3,0.0)
+        let difference=0.0
+        for i in 0..24000 {
+            if i==12000 {
+                assert m.rear[0].opening>0.99
+                m.shaft.rpm=2400.0
+            }
+            // Inject at the quiet branch exit, just before the shared inlet.
+            m.pipes.in_f[5]=if i==0 {100.0} else {0.0}
+            let _pair=shared_sample(mut m,e,i%SLOTS)
+            if i==0 {assert bounded(m.rear[0].opening,0.00001,0.001)}
+            for j in 0..3 {peaks[j]=std.num.max(peaks[j],std.f64.abs(m.rear[0].tips[j].far))}
+            difference+=std.f64.abs(m.rear[0].tips[0].far-m.rear[0].tips[2].far)
+        }
+        assert m.rear[0].opening<0.01 && difference>0.0
+        for j in 0..3 {assert peaks[j]>0.0}
+    }
+}

@@ -1,0 +1,4 @@
+[
+  {"engine":"v12","catalyst":false,"silencer":false,"bypass":false,"wall_mm":1.5},
+  {"engine":"f2004","catalyst":false,"silencer":false,"bypass":false,"wall_mm":0.8}
+]

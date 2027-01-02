@@ -1,0 +1,16 @@
+[
+  {
+    "engine": "v10",
+    "length_m": 0.32,
+    "bore_m": 0.14,
+    "switch_rpm": 3000,
+    "travel_s": 0.045,
+    "material": "titanium",
+    "wall_mm": 1.2,
+    "tips": [
+      {"length_m": 0.205, "bore_m": 0.049, "x_m": -0.055, "z_m": 0.06},
+      {"length_m": 0.205, "bore_m": 0.049, "x_m": 0.055, "z_m": 0.06},
+      {"length_m": 0.19, "bore_m": 0.049, "x_m": 0.0, "z_m": -0.035}
+    ]
+  }
+]

@@ -1,0 +1,87 @@
+namespace rugir.coupled
+
+@derive(Copy)
+struct Lip {force:f64}
+fn quiet_lip() -> Lip {Lip {force:0.0}}
+
+// Compact axial force from advected momentum at a pulsating opening.
+// Acoustic volume acceleration is already emitted by flow_mouth. Use
+// only the convective excess, with no outward jet during reversal.
+fn lip_pressure(mut lip:Lip,u:f64,du:f64,d:f64,rho:f64,c:f64,r:f64) -> f64 {
+    let outward=if u>0.0 {clamp(u+du,0.0,c)} else {0.0}
+    let force=rho*area(d)*(outward*outward-u*u)
+    // Average over an aperture crossing time before differentiating.
+    let change=(force-lip.force)/(1.0+LIVE_RATE*d/c)
+    lip.force+=change
+    change*LIVE_RATE/(4.0*PI*c*r)
+}
+
+test "lip dipole requires discharge and vanishes in steady flow" {
+    let lip=quiet_lip()
+    assert lip_pressure(mut lip,0.0,90.0,0.05,0.6,500.0,1.0)==0.0
+    assert lip_pressure(mut lip,30.0,10.0,0.05,0.6,500.0,1.0)>0.0
+    for i in 0..500 {let _p=lip_pressure(mut lip,30.0,10.0,0.05,0.6,500.0,1.0)}
+    assert std.f64.abs(lip_pressure(mut lip,30.0,10.0,0.05,0.6,500.0,1.0))<1e-9
+}
+
+// Stationary ambient gas, no vehicle velocity. Each zone is a top-hat
+// round jet entraining quiescent fluid at constant reference density.
+struct JetZone {speed:f64, k:f64, eddies:Eddy}
+
+fn free_jet(seed:u64) -> Vec<JetZone> {
+    let zones:Vec<JetZone>=[]
+    for i in 0..3 {
+        zones.push(JetZone {speed:0.0,k:0.0,eddies:eddy(seed+101*i)})
+    }
+    move zones
+}
+
+fn advance_jet(mut zone:JetZone,inlet:f64,k:f64,ratio:f64,length:f64,d:f64) {
+    // Finite-volume axial momentum. Solve v + dt/dx v^2 = rhs
+    // implicitly, conserving A U^2 in the steady solution.
+    let step=1.0/(LIVE_RATE*length)
+    let rhs=zone.speed+step*ratio*inlet*inlet
+    let u=2.0*rhs/(1.0+std.f64.sqrt(1.0+4.0*step*rhs))
+    // Incoming total kinetic energy minus outgoing organized energy.
+    // The remaining energy feeds shear turbulence before dissipation.
+    let energy=zone.k+0.5*zone.speed*zone.speed+step*ratio*inlet*(k+0.5*inlet*inlet)
+    let mixed=std.num.max(0.0,energy/(1.0+step*u)-0.5*u*u)
+    zone.k=evolve_k(mixed,0.0,0.07*d)
+    zone.speed=u
+}
+
+fn jet_pressure(mut zones:Vec<JetZone>,u:f64,k:f64,d:f64,rho:f64,c:f64,r:f64) -> f64 {
+    let speed=u
+    let energy=k
+    let diameter=d
+    let pressure=0.0
+    for i in 0..zones.len() {
+        // First twelve outlet diameters. Assume dr/dx = 0.1.
+        let length=2.0*(i+1).to_f64()*d
+        let next=diameter+0.2*length
+        advance_jet(mut zones[i],speed,energy,area(diameter)/area(next),length,next)
+        speed=zones[i].speed
+        energy=zones[i].k
+        let v=eddy_sample(mut zones[i].eddies,speed,next,energy)
+        // Compact Reynolds-stress source with quadrupole Mach scaling.
+        let mach=speed/c
+        pressure+=rho*std.f64.sqrt(2.0*energy/3.0)*v*mach*mach*next/(2.0*r)
+        diameter=next
+    }
+    pressure
+}
+
+test "free jet entrains stationary gas, conserves steady momentum and decays after shutoff" {
+    let zones=free_jet(71)
+    assert jet_pressure(mut zones,0.0,0.0,0.04,0.6,500.0,1.0)==0.0
+    for i in 0..12000 {
+        let _p=jet_pressure(mut zones,85.0,0.0,0.04,0.6,500.0,1.0)
+    }
+    assert bounded(zones[2].speed,24.99,25.01)
+    assert zones[2].k>0.0 && zones[2].speed<zones[0].speed
+    let before=zones[2].k
+    for i in 0..12000 {
+        let _p=jet_pressure(mut zones,0.0,0.0,0.04,0.6,500.0,1.0)
+    }
+    assert zones[2].speed<3.0 && zones[2].k<before
+}

@@ -1,0 +1,51 @@
+namespace rugir.coupled
+
+// Axisymmetric thin cylindrical shell per unit surface area. The moving average
+// over one gas transit approximates the axial average of a travelling wave.
+struct Shell {
+    history:Vec<f64>, sum:f64, cursor:u64, radius:f64, length:f64,
+    density:f64, stiffness:f64, displacement:f64, velocity:f64, pressure:f64
+}
+
+fn pipe_shell(d:f64,length:f64,c:f64) -> Shell {
+    elastic_shell(d,length,c,7900.0,190e9,0.3)
+}
+
+fn elastic_shell(d:f64,length:f64,c:f64,density:f64,young:f64,poisson:f64) -> Shell {
+    let span=std.num.max(1.0,std.f64.floor(length*LIVE_RATE/c+0.5)).to_u64()
+    let radius=0.5*d
+    Shell {history:Vec.filled(span,0.0),sum:0.0,cursor:0,radius:radius,length:length,
+        density:density,stiffness:young/(radius*radius*(1.0-poisson*poisson)),displacement:0.0,velocity:0.0,pressure:0.0}
+}
+
+fn shell_pressure(mut s:Shell,p:f64,wall_mm:f64,rho:f64,c:f64,distance:f64) -> f64 {
+    s.sum+=p-s.history[s.cursor]
+    s.history[s.cursor]=p
+    s.cursor=(s.cursor+1)%s.history.len()
+    let load=s.sum/s.history.len().to_f64()
+    let thickness=wall_mm*0.001
+    let mass=s.density*thickness
+    let spring=s.stiffness*thickness
+    // Midpoint momentum balance with an exterior radiation load rho*c.
+    let dt=0.5/LIVE_RATE
+    let half=(mass*s.velocity+dt*(0.5*(load+s.pressure)-spring*s.displacement))/
+        (mass+dt*(rho*c+dt*spring))
+    s.pressure=load
+    let acceleration=2.0*LIVE_RATE*(half-s.velocity)
+    s.displacement+=2.0*dt*half
+    s.velocity=2.0*half-s.velocity
+    // Far-field monopole of the changing shell volume, rho dQ/dt / 4 pi r.
+    rho*s.radius*s.length*acceleration/(2.0*distance)
+}
+
+test "shell radiates transient acceleration and settles under a constant pressure" {
+    let s=pipe_shell(0.064,0.3,600.0)
+    assert shell_pressure(mut s,0.0,1.5,1.2,343.0,1.0)==0.0
+    let peak=0.0
+    let y=0.0
+    for i in 0..48000 {
+        y=shell_pressure(mut s,1000.0,1.5,1.2,343.0,1.0)
+        peak=std.num.max(peak,std.f64.abs(y))
+    }
+    assert peak>0.0 && std.f64.abs(y)<0.01*peak
+}

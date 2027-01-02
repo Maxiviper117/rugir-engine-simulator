@@ -1,0 +1,66 @@
+namespace rugir.coupled
+
+// Pre-monitor master metering. Twenty-four third-octave filters are
+// continuous across buffers and swaps. Frequencies run from 50 Hz to 10 kHz.
+const BANDS:u64=24
+struct Meter {
+    modes:Vec<HeaderResonance>, values:Vec<f64>, energy:Vec<f64>
+}
+
+fn new_meter() -> Meter {
+    let modes:Vec<HeaderResonance>=[]
+    for i in 0..BANDS {
+        let freq=50.0*std.f64.pow(2.0,i.to_f64()/3.0)
+        modes.push(header_resonance(freq,4.32,1.0/4.32,1.0/LIVE_RATE))
+    }
+    Meter {modes:move modes,values:Vec.filled(BANDS+2,0.0),energy:Vec.filled(BANDS,0.0)}
+}
+
+fn meter_block(mut meter:Meter,pcm:Vec<f64>) {
+    let peak=0.0
+    let sum=0.0
+    for j in 0..BANDS {meter.energy[j]=0.0}
+    for i in 0..LIVE_FRAMES {
+        let l=pcm[2*i]
+        let r=pcm[2*i+1]
+        peak=std.num.max(peak,std.num.max(std.f64.abs(l),std.f64.abs(r)))
+        sum+=(l*l+r*r)*0.5
+        for j in 0..BANDS {
+            let sample=header_step(mut meter.modes[j],(l+r)*0.5)
+            meter.energy[j]+=sample*sample
+        }
+    }
+    for j in 0..BANDS {
+        let level=std.f64.sqrt(meter.energy[j]/LIVE_FRAMES.to_f64())
+        meter.values[j]=std.num.max(level,0.91*meter.values[j])
+    }
+    meter.values[BANDS]=std.num.max(peak,0.975*meter.values[BANDS])
+    let rms=std.f64.sqrt(sum/LIVE_FRAMES.to_f64())
+    meter.values[BANDS+1]+=0.13*(rms-meter.values[BANDS+1])
+}
+
+test "live meter locates a 400 Hz calibration tone and tracks both channels" {
+    let meter=new_meter()
+    let pcm:Vec<f64>=Vec.filled(2*LIVE_FRAMES,0.0)
+    for i in 0..LIVE_FRAMES {
+        pcm[i*2]=0.5*std.f64.sin(2.0*PI*400.0*i.to_f64()/LIVE_RATE)
+    }
+    for n in 0..60 {meter_block(mut meter,pcm)}
+    assert bounded(meter.values[BANDS],0.499,0.501)
+    assert bounded(meter.values[BANDS+1],0.249,0.251)
+    for j in 0..BANDS {
+        if j!=9 {assert meter.values[j]<meter.values[9]}
+    }
+}
+
+test "faders isolate the monitor without erasing the dry stems" {
+    let s=open_air(1)
+    let c=new_cabin(base_voice())
+    let d=parked(.Standard)
+    for i in 0..LIVE_STEMS {s.target[i]=0.0}
+    for i in 0..5000 {
+        let x=soundstage(mut s,mut c,0,d,(0.2,0.3),0.4,0.2,0.1,0.2,0.1)
+        if i==4999 {assert std.f64.abs(x.0)<0.001}
+    }
+    assert s.stems[0]==0.2 && s.stems[1]==0.3 && s.stems[2]==0.4
+}

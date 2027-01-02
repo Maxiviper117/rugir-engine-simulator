@@ -1,0 +1,171 @@
+{
+  "schema_version": 2,
+  "name": "Audi Sport quattro S1 E2",
+  "bore_mm": 79.51,
+  "stroke_mm": 85,
+  "rod_mm": 144,
+  "compression_ratio": 7.5,
+  "redline_rpm": 8200,
+  "intake_valve": {
+    "open_deg": 348,
+    "duration_deg": 246,
+    "diameter_mm": 32.2,
+    "max_lift_mm": 10.5,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "exhaust_valve": {
+    "open_deg": 124,
+    "duration_deg": 248,
+    "diameter_mm": 28.2,
+    "max_lift_mm": 10,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "combustion": {
+    "spark_advance_deg": 18,
+    "burn_duration_deg": 52,
+    "wiebe_shape": 2.0,
+    "air_fuel_ratio": 13.4,
+    "fuel_lhv_j_kg": 44000000.0,
+    "wall_temp_k": 440.0,
+    "wall_h_w_m2k": 165.0,
+    "cycle_variation": 0.04,
+    "burn_rpm_exponent": 0.0,
+    "model": "wiebe"
+  },
+  "intake": {
+    "plenum_l": 3.2,
+    "throttle_diameter_mm": 65,
+    "idle_area_fraction": 0.008,
+    "air_temp_k": 300.0,
+    "ambient_pa": 101325.0
+  },
+  "exhaust_banks": [
+    {
+      "length_m": 1.85,
+      "diameter_m": 0.076,
+      "gas_temp_k": 960,
+      "attenuation_per_m": 0.16,
+      "muffler_cutoff_hz": 6200,
+      "backpressure_pa": 1200,
+      "pan": 0.0,
+      "collector_volume_l": 0.38,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.18,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.076,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 0.62,
+      "chamber_m": 0.48,
+      "chamber_id": 0.09
+    }
+  ],
+  "cylinders": [
+    {
+      "id": 1,
+      "bank": 0,
+      "fire_deg": 0,
+      "primary_length_m": 0.38,
+      "primary_diameter_m": 0.036,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.038
+    },
+    {
+      "id": 2,
+      "bank": 0,
+      "fire_deg": 144,
+      "primary_length_m": 0.325,
+      "primary_diameter_m": 0.036,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.038
+    },
+    {
+      "id": 4,
+      "bank": 0,
+      "fire_deg": 288,
+      "primary_length_m": 0.325,
+      "primary_diameter_m": 0.036,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.038
+    },
+    {
+      "id": 5,
+      "bank": 0,
+      "fire_deg": 432,
+      "primary_length_m": 0.38,
+      "primary_diameter_m": 0.036,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.038
+    },
+    {
+      "id": 3,
+      "bank": 0,
+      "fire_deg": 576,
+      "primary_length_m": 0.27,
+      "primary_diameter_m": 0.036,
+      "fuel_trim": 1,
+      "primary_end_diameter_m": 0.038
+    }
+  ],
+  "crankshaft": {
+    "inertia_kg_m2": 0.19,
+    "friction_nm": 17,
+    "viscous_nm_per_rad_s": 0.09,
+    "limiter_hysteresis_rpm": 200.0
+  },
+  "resonators": [],
+  "mechanical": {
+    "model": "modal",
+    "valve_mass_kg": 0.045,
+    "lash_mm": 0.16,
+    "restitution": 0.1,
+    "mic_distance_m": 0.65,
+    "modes": [
+      {
+        "frequency_hz": 660,
+        "q": 3.5,
+        "gain": 0.003,
+        "weights": [
+          1.0,
+          -0.7,
+          1.0,
+          -0.7,
+          1.0
+        ]
+      },
+      {
+        "frequency_hz": 2100,
+        "q": 6,
+        "gain": 0.009,
+        "weights": [
+          1.0,
+          1.0,
+          -0.8,
+          -0.8,
+          1.0
+        ]
+      },
+      {
+        "frequency_hz": 4600,
+        "q": 8,
+        "gain": 0.018,
+        "weights": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ],
+    "contact": "finite",
+    "stiffness_n_m": 65000000
+  }
+}
