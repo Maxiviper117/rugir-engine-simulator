@@ -29,11 +29,20 @@ Click a dashboard button or press its shortcut key. The default launch starts on
 | M | BMW E46 M3 S54 inline-six |
 | G | BMW M3 GTR P60 race V8 with straight-cut gearbox whine |
 | Y | Yamaha MT-10 CP4 crossplane inline-four |
+| L | Lamborghini Gallardo 5.0 L V10 (2004) |
 | 6 | Custom launch file, when present |
 
 Switches preserve road speed, held controls and volume. If the current gear would exceed the incoming redline, Rugir moves up to a suitable gear or selects neutral if none fits. The sound crossfades for 70 ms. When you make several selections quickly, the latest choice takes effect after the current fade. With `--crossover`, only two-bank engines use the balance pipe.
 
 Rugir loads the presets from `examples/v2` at launch. Restart after editing their JSON. A directly loaded `v10.json` appears as **6 File** with the standard drivetrain, so you can compare it with **4 LFA**.
+
+### Lamborghini Gallardo 5.0 preset
+
+Press **L** or launch with `./rugir.exe live gallardo`. Tap **A** and hold **W** for an automatic pull. Switch to **4** for the LFA V10 and back to **L** to compare them at the same road speed.
+
+The [original Gallardo](https://www.lamborghiniregistry.com/registries/models/lamborghini-gallardo-473/gallardo-388) uses 18° offset crankpins in a 90° V10. The [4,961 cc preset](examples/v2/gallardo.json) fires every 72° in the order 1–6–5–10–2–7–3–8–4–9. Each bank feeds its own collector. The live torque curve reaches 510 Nm at 4,500 RPM and about 368 kW at 7,800 RPM.
+
+The [2004 road test](https://www.caranddriver.com/reviews/a15133329/lamborghini-gallardo-road-test-driving-impression-page-1/) informs the 1,000 RPM idle, 8,100 RPM limit and 1,615 kg mass. The [six gear ratios and 3.82 final drive](https://www.lambocars.com/gallardo-5-0-specs-performance) drive a single equivalent axle with all four tyres contributing grip. The [intake runner switch at 4,600 RPM](examples/live/gallardo.json), valve timing, pipe dimensions, inertia and cabin response are estimates.
 
 ### Yamaha MT-10 preset
 
@@ -146,7 +155,7 @@ With the automatic clutch, shifts at speed take about 0.16 seconds in the GTR an
 
 Hold **W** in neutral or stay in a manual gear to hear the live rev limiter. When **LIMITER** lights up, Rugir starts skipping individual firings. At `redline_rpm` it cuts all new charges. As RPM falls, a few cylinders resume firing before full power returns at `redline_rpm` minus `crankshaft.limiter_hysteresis_rpm`. Skipped cylinders still compress and pump air. The bounce rate depends on crank inertia, friction and load. This is a shared simulation of limiter behavior, with no factory ECU calibration.
 
-Live mode uses a 950 RPM idle governor (1,300 RPM on the MT-10), an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
+Live mode uses a 950 RPM idle governor (1,000 RPM on the Gallardo and 1,300 RPM on the MT-10), an approximate torque curve, and the engine's displacement, inertia, friction and limiter settings. Cylinder pulses follow the configured firing angles and feed the existing exhaust waveguides. The mix adds an intake approximation and valve-seat vibration. Blood generates stereo audio in 10 ms blocks. The Windows host uses event-driven shared WASAPI with float32 stereo and a 30 ms target queue. Set `$env:RUGIR_BUFFER_MS=40` before launch to tune buffering from 20 to 120 ms in 10 ms steps. A device that cannot open this stream falls back to WinMM (16-bit, up to 80 ms). Set `$env:RUGIR_WINMM=1` to force the fallback and remove that variable to restore automatic selection.
 
 By default each bank has its own collector, silencer, bypass valve and acoustic delays. The two virtual microphones hear both outlets with different travel times and levels. Intake and mechanical sound are shared. Adjust each bank's `microphone_distance_m` and `pan` in the v2 engine JSON to change the stereo image. The bypass responds to throttle and RPM. Its timing and the resonances are approximations tuned by ear.
 

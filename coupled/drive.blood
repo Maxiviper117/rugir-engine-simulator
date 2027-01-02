@@ -1,9 +1,9 @@
 namespace rugir.coupled
 
 @derive(Copy, Eq)
-enum Vehicle { Standard, Lfa, M3, Gtr, Mt10 }
+enum Vehicle { Standard, Lfa, M3, Gtr, Mt10, Gallardo }
 
-fn idle_rpm(vehicle:Vehicle) -> f64 {if vehicle==.Mt10 {1300.0} else {950.0}}
+fn idle_rpm(vehicle:Vehicle) -> f64 {if vehicle==.Mt10 {1300.0} else if vehicle==.Gallardo {1000.0} else {950.0}}
 
 // Lexus LFA technical specifications include both a front counter gear
 // and final drive. The default uses F50 overall ratios (manual 1.8).
@@ -19,6 +19,11 @@ fn ratio(gear:u64, vehicle:Vehicle) -> f64 {
         let box=if gear==1 {4.23} else if gear==2 {2.53} else if gear==3 {1.67}
             else if gear==4 {1.23} else if gear==5 {1.0} else if gear==6 {0.83} else {0.0}
         return box*3.62
+    }
+    if vehicle==.Gallardo {
+        let box=if gear==1 {2.56} else if gear==2 {1.85} else if gear==3 {1.42}
+            else if gear==4 {1.14} else if gear==5 {0.94} else if gear==6 {0.81} else {0.0}
+        return box*3.82
     }
     if vehicle==.Lfa {
         let box=if gear==1 {3.231} else if gear==2 {2.188} else if gear==3 {1.609}
@@ -48,7 +53,7 @@ struct Drive {
 }
 
 fn parked(vehicle:Vehicle) -> Drive {
-    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326, .Mt10 => 0.314 }
+    let radius=match vehicle { .Standard => 0.321, .Lfa => 0.338, .M3 => 0.324, .Gtr => 0.326, .Mt10 => 0.314, .Gallardo => 0.324 }
     Drive {axle:still_axle(),clutch:.Auto,quick:.Off,assist:vehicle==.Mt10,duration:0.0,transmitted_nm:0.0,vehicle:vehicle,radius:radius,
         gear:0,velocity:0.0,load:0.0,braking:false,shift:0.0,blocked:0.0}
 }
@@ -138,6 +143,16 @@ fn m3_torque(rpm:f64) -> f64 {
     else {365.0-60.0*clamp((rpm-4900.0)/3000.0,0.0,1.0)}
 }
 
+// Launch-model Gallardo. 80% of peak torque at 1500 rpm, 510 Nm at
+// 4500 and 368 kW at 7800. Estimate the shoulders and high-rpm rolloff.
+fn gallardo_torque(rpm:f64) -> f64 {
+    if rpm<1500.0 {300.0+108.0*rpm/1500.0}
+    else if rpm<4500.0 {408.0+102.0*(rpm-1500.0)/3000.0}
+    else if rpm<6500.0 {510.0-20.0*(rpm-4500.0)/2000.0}
+    else if rpm<7800.0 {490.0-40.0*(rpm-6500.0)/1300.0}
+    else {450.0-27.0*clamp((rpm-7800.0)/300.0,0.0,1.0)}
+}
+
 fn lfa_torque(rpm:f64) -> f64 {
     if rpm<3700.0 {300.0+132.0*rpm/3700.0}
     else if rpm<6800.0 {432.0+48.0*(rpm-3700.0)/3100.0}
@@ -198,6 +213,7 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     // Interpolate brake torque envelopes, adding back the shaft
     // losses that the integrator subtracts below.
     let torque=match d.vehicle {
+        .Gallardo => gallardo_torque(r.rpm)+loss,
         .Lfa => lfa_torque(r.rpm)+loss,
         .M3 => m3_torque(r.rpm)+loss,
         .Gtr => gtr_torque(r.rpm)+loss,
@@ -209,9 +225,11 @@ fn advance_drive(mut r:Rev, mut d:Drive, e:Engine, pedal:f64, swept:f64) {
     let governor=(1.0-coast)*loss
     // The MT-10 includes a 75 kg rider on the 212 kg bike.
     let vehicle_mass=match d.vehicle {
-        .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Gtr => 1250.0, .Mt10 => 287.0
+        .Standard => 1380.0, .Lfa => 1480.0, .M3 => 1495.0, .Gtr => 1250.0, .Mt10 => 287.0, .Gallardo => 1615.0
     }
-    let grip=vehicle_mass*9.81*1.2*0.58/(1.0-1.2*0.18)
+    // Approximate AWD as one driven axle with the full normal load.
+    let traction=vehicle_mass*9.81*1.2
+    let grip=if d.vehicle==.Gallardo {traction} else {traction*0.58/(1.0-1.2*0.18)}
     r.firing=firing_fraction(mut r,e,torque,loss)
     let drive=r.firing*shift_power(d)*(r.plate*torque+(1.0-r.plate)*governor)
     // Four-stroke pumping work per revolution, increasing with piston
@@ -280,7 +298,7 @@ test "every live preset can hold redline, recover and leave the limiter on lift"
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
-        assert s.engines.len()==8
+        assert s.engines.len()==9
         for i in 0..s.engines.len() {
             let e=s.engines[i]
             let d=parked(s.motors[i].road.vehicle)

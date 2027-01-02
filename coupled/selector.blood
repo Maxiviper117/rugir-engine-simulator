@@ -16,7 +16,7 @@ fn parse_live(text:str) -> Option<Engine> fails {std.json.Bad} {
 }
 
 fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sys.Stdio,std.sys.Fs} {
-    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10"]
+    let files:Vec<str>=["i4","v6","v8","v10","v12","s54","p60","mt10","gallardo"]
     let engines:Vec<Engine>=[]
     let motors:Vec<LiveEngine>=[]
     let slots:Vec<u64>=[]
@@ -48,7 +48,8 @@ fn load_selector(text:str,options:LiveOptions) -> Option<Selector> needs {std.sy
             initial=engines.len()
         }
         let vehicle:Vehicle=if lfa {.Lfa} else if name=="s54" {.M3}
-            else if name=="p60" {.Gtr} else if name=="mt10" {.Mt10} else {.Standard}
+            else if name=="p60" {.Gtr} else if name=="mt10" {.Mt10}
+            else if name=="gallardo" {.Gallardo} else {.Standard}
         let motor=if custom {start_live(e,vehicle)} else {tuned_live(e,vehicle,voice_for(name))}
         motor.crossover=options.crossover && e.exhaust_banks.len()==2
         motors.push(move motor)
@@ -230,7 +231,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/v12.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:true}) else {assert false; return}
-        assert s.engines.len()==8 && s.active==4
+        assert s.engines.len()==9 && s.active==4
         assert !s.motors[0].crossover && s.motors[3].road.vehicle==.Lfa && s.motors[4].crossover
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
         s.motors[4].road.velocity=24.0
@@ -245,7 +246,7 @@ test "live selector keeps road speed, protects redline and crossfades under powe
         selected_block(mut s,202,mut pcm)
         assert s.active==3
         for i in 0..6 {selected_block(mut s,202,mut pcm)}
-        let choices:Vec<i32>=[2,5,6,7,1,0,4]
+        let choices:Vec<i32>=[2,5,6,7,8,1,0,4]
         for i in 0..choices.len() {
             let target=choices[i]
             for j in 0..7 {
@@ -291,6 +292,42 @@ test "E46 M3 starts with S54 firing order, two collectors and BMW gearing" {
     }
 }
 
+test "launch Gallardo has two even-fire banks, its own intake and a six-speed drivetrain" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/gallardo.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        let a=s.active
+        let e=s.engines[a]
+        assert s.slots[a]==9 && s.motors[a].road.vehicle==.Gallardo
+        assert bounded(s.motors[a].swept*1000000.0,4960.7,4960.8)
+        assert e.compression_ratio==11.0 && e.redline_rpm==8100.0
+        assert s.motors[a].shaft.rpm==1000.0 && s.motors[a].inlet.voice.switch_rpm==4600.0
+        assert s.motors[a].banks.len()==2 && !s.motors[a].crossover
+        let order:Vec<u64>=[1,6,5,10,2,7,3,8,4,9]
+        assert e.cylinders.len()==order.len()
+        for i in 0..order.len() {
+            let c=e.cylinders[i]
+            assert c.id==order[i] && c.bank==i%2 && c.fire_deg==72.0*i.to_f64()
+        }
+        assert gallardo_torque(1500.0)==408.0 && gallardo_torque(4500.0)==510.0
+        assert bounded(gallardo_torque(7800.0)*7800.0*PI/30000.0,367.0,368.0)
+        assert bounded(ratio(1,.Gallardo),9.77,9.78) && bounded(ratio(6,.Gallardo),3.09,3.10)
+    }
+}
+
+test "custom launch keeps the last selector digit separate from the Gallardo and view" {
+    provide {std.sys.Host} {
+        let text=std.sys.Fs.read_text("examples/v2/v10.json")?
+        let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
+        assert s.active==9 && s.slots[9]==10 && s.motors[9].road.vehicle==.Standard
+        let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
+        for i in 0..7 {selected_block(mut s,1800,mut pcm)}
+        assert s.active==8 && s.motors[8].road.vehicle==.Gallardo && s.motors[8].cabin.inside
+        for i in 0..7 {selected_block(mut s,900,mut pcm)}
+        assert s.active==9 && !s.motors[9].cabin.inside
+    }
+}
+
 test "MT-10 uses uneven CP4 firing, one outlet and the six-speed chain drive" {
     provide {std.sys.Host} {
         let text=std.sys.Fs.read_text("examples/v2/mt10.json")?
@@ -327,7 +364,7 @@ test "quickshift override works on every preset without changing the listening s
         let text=std.sys.Fs.read_text("examples/v2/i4.json")?
         let .Some(s)=load_selector(text,LiveOptions {lfa:false,crossover:false}) else {assert false; return}
         let pcm=Vec.filled(LIVE_FRAMES*2,0.0)
-        let choices:Vec<i32>=[0,1,2,3,4,5,6,7]
+        let choices:Vec<i32>=[0,1,2,3,4,5,6,7,8]
         for j in 0..choices.len() {
             let i=choices[j].to_u64()
             let key=choices[j]*100+1000000

@@ -1,0 +1,255 @@
+{
+  "schema_version": 2,
+  "name": "Lamborghini Gallardo / 5.0 L V10",
+  "bore_mm": 82.5,
+  "stroke_mm": 92.8,
+  "rod_mm": 154,
+  "compression_ratio": 11,
+  "redline_rpm": 8100,
+  "intake_valve": {
+    "open_deg": 345,
+    "duration_deg": 249,
+    "diameter_mm": 33,
+    "max_lift_mm": 10.1,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "exhaust_valve": {
+    "open_deg": 125,
+    "duration_deg": 252,
+    "diameter_mm": 28,
+    "max_lift_mm": 9.3,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "combustion": {
+    "spark_advance_deg": 21,
+    "burn_duration_deg": 52,
+    "wiebe_shape": 2.0,
+    "air_fuel_ratio": 13.4,
+    "fuel_lhv_j_kg": 44000000.0,
+    "wall_temp_k": 440.0,
+    "wall_h_w_m2k": 165.0,
+    "cycle_variation": 0.035,
+    "burn_rpm_exponent": 0.0,
+    "model": "wiebe"
+  },
+  "intake": {
+    "plenum_l": 6.3,
+    "throttle_diameter_mm": 99,
+    "idle_area_fraction": 0.006,
+    "air_temp_k": 300.0,
+    "ambient_pa": 101325.0
+  },
+  "exhaust_banks": [
+    {
+      "length_m": 1.31,
+      "diameter_m": 0.064,
+      "gas_temp_k": 845,
+      "attenuation_per_m": 0.108,
+      "muffler_cutoff_hz": 7500,
+      "backpressure_pa": 1350,
+      "pan": -0.56,
+      "collector_volume_l": 0.83,
+      "microphone_distance_m": 1.2,
+      "jet_noise_gain": 0.105,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.064,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 0.56,
+      "chamber_m": 0.42,
+      "chamber_id": 0.105
+    },
+    {
+      "length_m": 1.33,
+      "diameter_m": 0.064,
+      "gas_temp_k": 845,
+      "attenuation_per_m": 0.108,
+      "muffler_cutoff_hz": 7500,
+      "backpressure_pa": 1350,
+      "pan": 0.56,
+      "collector_volume_l": 0.83,
+      "microphone_distance_m": 1.2,
+      "jet_noise_gain": 0.105,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.064,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 0.56,
+      "chamber_m": 0.42,
+      "chamber_id": 0.105
+    }
+  ],
+  "cylinders": [
+    {
+      "id": 1,
+      "bank": 0,
+      "fire_deg": 0,
+      "primary_length_m": 0.58,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 6,
+      "bank": 1,
+      "fire_deg": 72,
+      "primary_length_m": 0.57,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 5,
+      "bank": 0,
+      "fire_deg": 144,
+      "primary_length_m": 0.39,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 10,
+      "bank": 1,
+      "fire_deg": 216,
+      "primary_length_m": 0.4,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 2,
+      "bank": 0,
+      "fire_deg": 288,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 7,
+      "bank": 1,
+      "fire_deg": 360,
+      "primary_length_m": 0.51,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 3,
+      "bank": 0,
+      "fire_deg": 432,
+      "primary_length_m": 0.46,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 8,
+      "bank": 1,
+      "fire_deg": 504,
+      "primary_length_m": 0.47,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 4,
+      "bank": 0,
+      "fire_deg": 576,
+      "primary_length_m": 0.42,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 9,
+      "bank": 1,
+      "fire_deg": 648,
+      "primary_length_m": 0.43,
+      "primary_diameter_m": 0.039,
+      "primary_end_diameter_m": 0.042,
+      "fuel_trim": 1.0
+    }
+  ],
+  "crankshaft": {
+    "inertia_kg_m2": 0.25,
+    "friction_nm": 16,
+    "viscous_nm_per_rad_s": 0.083,
+    "limiter_hysteresis_rpm": 180
+  },
+  "resonators": [],
+  "mechanical": {
+    "model": "modal",
+    "valve_mass_kg": 0.041,
+    "lash_mm": 0.15,
+    "restitution": 0.1,
+    "mic_distance_m": 0.78,
+    "modes": [
+      {
+        "frequency_hz": 650,
+        "q": 3.5,
+        "gain": 0.004,
+        "weights": [
+          1,
+          -0.7,
+          1,
+          -0.7,
+          1,
+          -0.7,
+          1,
+          -0.7,
+          1,
+          -0.7
+        ]
+      },
+      {
+        "frequency_hz": 1690,
+        "q": 6,
+        "gain": 0.01,
+        "weights": [
+          1,
+          1,
+          -0.8,
+          -0.8,
+          0.5,
+          1,
+          1,
+          -0.8,
+          -0.8,
+          0.5
+        ]
+      },
+      {
+        "frequency_hz": 3550,
+        "q": 8,
+        "gain": 0.015,
+        "weights": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "contact": "finite",
+    "stiffness_n_m": 65000000
+  }
+}
