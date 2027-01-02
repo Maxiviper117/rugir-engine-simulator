@@ -25,10 +25,14 @@ struct LiveEngine {
     charge:Vec<f64>, width:Vec<f64>, swept:f64, rng:Vec<u64>,
     travel:Vec<Tube>, banks:Vec<LiveBank>, crossover:bool, balance:f64, manifold:f64,
     modes:Vec<HeaderResonance>, forces:Vec<f64>, times:Vec<f64>, budgets:Vec<f64>, weights:Vec<f64>,
-    intake:f64, dc:f64, plenum:HeaderResonance, secondary:HeaderResonance
+    intake:f64, dc:f64, inlet:Induction
 }
 
 fn start_live(e:Engine,vehicle:Vehicle) -> LiveEngine {
+    tuned_live(e,vehicle,base_voice())
+}
+
+fn tuned_live(e:Engine,vehicle:Vehicle,v:Voice) -> LiveEngine {
     let n=e.cylinders.len()
     let swept=area(e.bore_mm*0.001)*e.stroke_mm*0.001*n.to_f64()
     let banks:Vec<LiveBank>=[]
@@ -44,13 +48,12 @@ fn start_live(e:Engine,vehicle:Vehicle) -> LiveEngine {
         travel.push(tube(c.primary_length_m+b.length_m,b.diameter_m,b.gas_temp_k,
             b.attenuation_per_m,LIVE_RATE,e.intake.ambient_pa))
     }
-    LiveEngine {cycle:reference_cycle(e),cabin:new_cabin(),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:idle(),pipes:create_acoustics(e,LIVE_RATE),
+    LiveEngine {cycle:reference_cycle(e),cabin:new_cabin(v),line:quiet_driveline(),whine:quiet_gears(),road:parked(vehicle),travel:move travel,banks:move banks,crossover:false,balance:0.0,manifold:0.0,shaft:idle(),pipes:create_acoustics(e,LIVE_RATE),
         sources:Vec.filled(n,AcousticSource {exhaust_flow:0.0,valve_open:0.0}),
         modes:create_mechanical(e,1.0/LIVE_RATE),forces:Vec.filled(n,0.0),
         times:Vec.filled(n*2,0.0),budgets:Vec.filled(n*4,0.0),weights:contact_weights(),
         width:Vec.filled(n,1.0),charge:Vec.filled(n,0.22),swept:swept,rng:move rng,intake:0.0,dc:0.0,
-        plenum:header_resonance(330.0,1.8,0.055,1.0/LIVE_RATE),
-        secondary:header_resonance(610.0,2.3,0.095,1.0/LIVE_RATE)}
+        inlet:airbox(e,v)}
 }
 
 fn live_noise(mut seed:u64) -> f64 {
@@ -73,7 +76,9 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         mixture(mut motor.cycle,r,motor.road,motor.manifold)
         // Plenum filling trails the plate. A snap opening adds a short
         // attack, and residual charge decays over several firings on lift.
-        motor.manifold+=0.00038*(r.plate-motor.manifold)
+        fill_intake(mut motor.inlet,r,e.intake,motor.swept)
+        let density=clamp((motor.inlet.pressure-0.2)/0.8,0.0,1.0)
+        motor.manifold+=0.00055*(0.63*r.plate+0.37*density-motor.manifold)
         let attack=std.num.max(0.0,r.plate-motor.manifold)
         let load=motor.road.load
         let power=if r.cut || motor.cycle.cut {0.0} else {0.22+0.78*motor.manifold+1.25*attack+0.22*load}
@@ -114,7 +119,7 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
             let flow=motor.charge[i]*pulse*(1.0+(0.7+0.9*attack+0.32*load)*jet)
             let flare=motor.cycle.flash[i]*valve*fast*fast*12.0*(1.0+jet)
             drive_primary(mut motor,i,c.bank,flow+flare,valve)
-            breath+=pulse
+            breath+=runner(mut motor.inlet,i,wrap(phase-180.0),e.intake_valve)
         }
         motor.cycle.mean+=0.0015*(torque-motor.cycle.mean)
         let accel=(torque-motor.cycle.mean)/e.crankshaft.inertia_kg_m2
@@ -127,19 +132,10 @@ fn live_block(e:Engine, mut motor:LiveEngine, pedal:f64, mut pcm:Vec<f64>) {
         let tick=structural_audio(e,mut motor.modes,motor.forces,mut motor.times,mut motor.budgets,
             r.angle-delta,delta,1.0/LIVE_RATE,motor.weights)
         // Valve impacts rise steeply with RPM. Keep their 4.6 kHz mode behind the exhaust.
-        let air=(motor.intake-motor.dc)*(0.015+0.025*r.plate+0.055*load)
-        if motor.road.vehicle==.Lfa {
-            // The secondary intake opens near 3000 rpm. Excite both
-            // resonances from cylinder pulses, with a smooth transition.
-            let opening=clamp((r.rpm-2850.0)/300.0,0.0,1.0)
-            let pulse=motor.intake-motor.dc
-            let primary=header_step(mut motor.plenum,pulse)
-            let secondary=header_step(mut motor.secondary,pulse)
-            air+=(primary+opening*secondary)*(0.14+0.86*motor.manifold)
-        }
+        let air=induction_sound(mut motor.inlet,motor.intake-motor.dc,r.plate,load)
         let box=gear_whine(mut motor.whine,motor.road)
         let line=driveline_sound(mut motor.line,motor.road)
-        let mix=listener(mut motor.cabin,stereo,air,0.00010*tick,box,line)
+        let mix=listener(mut motor.cabin,stereo,air,0.00010*tick*motor.inlet.voice.mechanical,box,line)
         pcm[frame*2]=soft_limit(mix.0)
         pcm[frame*2+1]=soft_limit(mix.1)
     }
