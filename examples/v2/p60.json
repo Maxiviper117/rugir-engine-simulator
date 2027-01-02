@@ -1,0 +1,231 @@
+{
+  "schema_version": 2,
+  "name": "BMW M3 GTR  /  P60 4.0 L race V8",
+  "bore_mm": 94,
+  "stroke_mm": 72,
+  "rod_mm": 141,
+  "compression_ratio": 12.5,
+  "redline_rpm": 8200,
+  "intake_valve": {
+    "open_deg": 337,
+    "duration_deg": 273,
+    "diameter_mm": 37,
+    "max_lift_mm": 12,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "exhaust_valve": {
+    "open_deg": 119,
+    "duration_deg": 268,
+    "diameter_mm": 32,
+    "max_lift_mm": 11.4,
+    "count": 2,
+    "discharge": 0.64
+  },
+  "combustion": {
+    "spark_advance_deg": 22.0,
+    "burn_duration_deg": 54,
+    "wiebe_shape": 2.0,
+    "air_fuel_ratio": 13.4,
+    "fuel_lhv_j_kg": 44000000.0,
+    "wall_temp_k": 440.0,
+    "wall_h_w_m2k": 165.0,
+    "cycle_variation": 0.053,
+    "burn_rpm_exponent": 0.0,
+    "model": "wiebe"
+  },
+  "intake": {
+    "plenum_l": 5,
+    "throttle_diameter_mm": 108,
+    "idle_area_fraction": 0.005,
+    "air_temp_k": 300.0,
+    "ambient_pa": 101325.0
+  },
+  "exhaust_banks": [
+    {
+      "length_m": 1.2,
+      "diameter_m": 0.065,
+      "gas_temp_k": 880,
+      "attenuation_per_m": 0.055,
+      "muffler_cutoff_hz": 10500,
+      "backpressure_pa": 1000,
+      "pan": -0.72,
+      "collector_volume_l": 0.55,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.16,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.065,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 0.45,
+      "chamber_m": 0.3,
+      "chamber_id": 0.071
+    },
+    {
+      "length_m": 1.2,
+      "diameter_m": 0.065,
+      "gas_temp_k": 880,
+      "attenuation_per_m": 0.055,
+      "muffler_cutoff_hz": 10500,
+      "backpressure_pa": 1000,
+      "pan": 0.72,
+      "collector_volume_l": 0.55,
+      "microphone_distance_m": 0.65,
+      "jet_noise_gain": 0.16,
+      "header_modes": [],
+      "header_transient_gain": 0.0,
+      "outlet_diameter_m": 0.065,
+      "outlet_model": "radiation",
+      "pipe_wall_model": "physical",
+      "pipe_wall_temp_k": 550.0,
+      "pipe_roughness_m": 1.5e-05,
+      "pipe_heat_scale": 1.0,
+      "jet_model": "strouhal",
+      "start_m": 0.45,
+      "chamber_m": 0.3,
+      "chamber_id": 0.071
+    }
+  ],
+  "cylinders": [
+    {
+      "id": 1,
+      "bank": 0,
+      "fire_deg": 0,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 5,
+      "bank": 1,
+      "fire_deg": 90,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 3,
+      "bank": 0,
+      "fire_deg": 180,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 7,
+      "bank": 1,
+      "fire_deg": 270,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 4,
+      "bank": 0,
+      "fire_deg": 360,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 8,
+      "bank": 1,
+      "fire_deg": 450,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 2,
+      "bank": 0,
+      "fire_deg": 540,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    },
+    {
+      "id": 6,
+      "bank": 1,
+      "fire_deg": 630,
+      "primary_length_m": 0.52,
+      "primary_diameter_m": 0.041,
+      "primary_end_diameter_m": 0.043,
+      "fuel_trim": 1.0
+    }
+  ],
+  "crankshaft": {
+    "inertia_kg_m2": 0.152,
+    "friction_nm": 16,
+    "viscous_nm_per_rad_s": 0.072,
+    "limiter_hysteresis_rpm": 180
+  },
+  "resonators": [],
+  "mechanical": {
+    "model": "modal",
+    "valve_mass_kg": 0.045,
+    "lash_mm": 0.16,
+    "restitution": 0.1,
+    "mic_distance_m": 0.65,
+    "modes": [
+      {
+        "frequency_hz": 620,
+        "q": 3.5,
+        "gain": 0.003,
+        "weights": [
+          1,
+          -0.7,
+          1,
+          -0.7,
+          1,
+          -0.7,
+          1,
+          -0.7
+        ]
+      },
+      {
+        "frequency_hz": 1970,
+        "q": 6,
+        "gain": 0.009,
+        "weights": [
+          1,
+          1,
+          -0.8,
+          -0.8,
+          1,
+          1,
+          -0.8,
+          -0.8
+        ]
+      },
+      {
+        "frequency_hz": 4200,
+        "q": 8,
+        "gain": 0.018,
+        "weights": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "contact": "finite",
+    "stiffness_n_m": 65000000
+  }
+}
